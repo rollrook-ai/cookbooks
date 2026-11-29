@@ -49,6 +49,7 @@ interface CliFlags {
     is_global: boolean;
     is_project: boolean;
     is_forced: boolean;
+    is_linked: boolean;
     name: string | undefined;
     folder: string | undefined;
     dir: string | undefined;
@@ -83,6 +84,8 @@ export class Cli {
         "                            rollrook-ai/cookbooks/gwatch@v0.1.0",
         "                            https://github.com/rollrook-ai/gwatch-cookbook.git@v0.1.0",
         "                            ./my-cookbook",
+        "                       A repository root from git is installed as a git clone;",
+        "                       a folder inside a repository, or a local directory, as a copy",
         "  remove <names...>    Remove installed cookbooks (alias: rm)",
         "  list, ls             List installed cookbooks",
         "  update [name[@ref]]  Update cookbooks to the newest commit of their ref (alias: upgrade)",
@@ -97,14 +100,17 @@ export class Cli {
         "Add Options:",
         "  -g, --global         Install globally (~/.cookbooks) instead of in the project (./.cookbooks)",
         "  -y, --yes            Accepted for symmetry with skills; cookbooks never prompts",
+        "  --link               Link a local directory into place instead of copying it",
+        "  --force              Replace an installed clone that has local changes or commits",
         "",
         "List, Update and Info Options:",
         "  -g, --global         Global cookbooks only",
         "  -p, --project        Project cookbooks only",
+        "  --force              Update: discard a clone's uncommitted changes and diverged commits",
         "",
         "Remove Options:",
         "  -g, --global         Remove from global scope",
-        "  --force              Remove a cookbook other installed cookbooks depend on",
+        "  --force              Remove a cookbook others depend on, or a clone with local work",
         "",
         "Init Options:",
         "  --name <name>        The cookbook's name (default: the directory's name)",
@@ -122,6 +128,7 @@ export class Cli {
         "Examples:",
         "  $ cookbooks add rollrook-ai/gwatch-cookbook",
         "  $ cookbooks add rollrook-ai/gwatch-cookbook@v0.2.0 -g",
+        "  $ cookbooks add ~/src/my-cookbook --link",
         "  $ cookbooks ls --json",
         "  $ cookbooks update gwatch-cuda-auto-optimization",
         "  $ cookbooks rm gwatch-cuda-auto-optimization",
@@ -249,6 +256,7 @@ export class Cli {
                 project: { type: "boolean", short: "p" },
                 yes: { type: "boolean", short: "y" },
                 force: { type: "boolean" },
+                link: { type: "boolean" },
                 name: { type: "string" },
                 path: { type: "string" },
                 dir: { type: "string" },
@@ -266,6 +274,7 @@ export class Cli {
                 is_global: parsed.values.global === true,
                 is_project: parsed.values.project === true,
                 is_forced: parsed.values.force === true,
+                is_linked: parsed.values.link === true,
                 name: parsed.values.name,
                 folder: parsed.values.path,
                 dir: parsed.values.dir,
@@ -303,8 +312,15 @@ export class Cli {
     private async _add(options: { list_args: string[]; flags: CliFlags }): Promise<CommandResult> {
         const source_text = Cli._exactly_one({ list_args: options.list_args, what: "add <source>" });
         const source = this._parser.parse(source_text);
+        if (options.flags.is_linked && source.type !== "local") {
+            throw new UsageError(`--link takes a directory on this machine, not ${source_text}`);
+        }
         const kind: ScopeKind = options.flags.is_global ? "global" : "project";
-        const list_outcomes = await this._installer({ kind, flags: options.flags }).add(source);
+        const list_outcomes = await this._installer({ kind, flags: options.flags }).add({
+            source,
+            is_linked: options.flags.is_linked,
+            is_forced: options.flags.is_forced,
+        });
         const requested = list_outcomes[0];
         if (requested === undefined) {
             throw new ManifestError(`${source_text} is a cookbook already being installed`);
@@ -312,7 +328,7 @@ export class Cli {
         const list_skills = list_outcomes.flatMap((outcome) => outcome.list_skills_installed);
         return Cli._text({
             list_lines: [
-                `Done: ${requested.entry.name} ${requested.entry.version} in ${requested.entry.path}`,
+                `Done: ${requested.entry.name} ${requested.entry.version} in ${requested.entry.path} (${requested.entry.install})`,
                 ...(list_outcomes.length > 1
                     ? [`Dependencies: ${list_outcomes.slice(1).map((outcome) => `${outcome.entry.name} (${outcome.status})`).join(", ")}`]
                     : []),
@@ -348,7 +364,8 @@ export class Cli {
                 const ref = entry.ref === undefined ? "" : `@${entry.ref}`;
                 const dependency = entry.is_direct ? "" : `  (dependency of ${entry.list_required_by.join(", ")})`;
                 list_lines.push(
-                    `  ${entry.name} ${entry.version}  ${entry.source}${ref}  ${Installer.short_commit(entry.commit)}${dependency}`,
+                    `  ${entry.name} ${entry.version}  ${entry.source}${ref}  ${Installer.short_commit(entry.commit)}`
+                    + `  ${Cli._install_text(entry)}${dependency}`,
                 );
             }
             list_lines.push("");
@@ -407,7 +424,11 @@ export class Cli {
         const list_outcomes: InstallOutcome[] = [];
         for (const kind of list_kinds) {
             const installer = this._installer({ kind, flags: options.flags });
-            list_outcomes.push(...await installer.update({ name: split.spec, ref: split.ref }));
+            list_outcomes.push(...await installer.update({
+                name: split.spec,
+                ref: split.ref,
+                is_forced: options.flags.is_forced,
+            }));
         }
         const list_changed = list_outcomes.filter((outcome) => outcome.status !== "unchanged");
         return Cli._text({
@@ -424,6 +445,7 @@ export class Cli {
                     name: outcome.entry.name,
                     scope: outcome.entry.scope,
                     status: outcome.status,
+                    install: outcome.entry.install,
                     ref: outcome.entry.ref ?? null,
                     from: outcome.previous_commit ?? null,
                     to: outcome.entry.commit ?? null,
@@ -460,6 +482,7 @@ export class Cli {
             ...(entry.description === "" ? [] : [`  ${entry.description}`]),
             `  Source:       ${entry.source}${entry.ref === undefined ? "" : `@${entry.ref}`} (${entry.source_type})`,
             `  Commit:       ${entry.commit ?? "none"}`,
+            `  Install:      ${Cli._install_text(entry)}`,
             `  Scope:        ${entry.scope}`,
             `  Path:         ${entry.path}`,
             `  Entry:        ${manifest?.entry ?? Manifest.ENTRY_DEFAULT}${manifest === undefined ? " (directory missing)" : ""}`,
@@ -638,6 +661,10 @@ export class Cli {
                 : `${diagnostic.file}${diagnostic.line === undefined ? "" : `:${diagnostic.line}:${diagnostic.column ?? 1}`}: `;
             return `${location}${diagnostic.severity} ${diagnostic.code}: ${diagnostic.message}`;
         });
+    }
+
+    private static _install_text(entry: LockEntry): string {
+        return entry.install === "link" ? `link to ${entry.url}` : entry.install;
     }
 
     private static _outcome_json(outcome: InstallOutcome): Record<string, unknown> {

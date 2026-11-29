@@ -4,6 +4,12 @@ import { CookbooksError } from "./errors.js";
 import type { ScopeKind } from "./scope.js";
 import type { SourceType } from "./source.js";
 
+/**
+ * How a cookbook sits in its install directory: the git repository itself, a copy of its folder
+ * without git, or a symbolic link to a directory on this machine.
+ */
+export type InstallKind = "repository" | "copy" | "link";
+
 /** A skill a cookbook installed, as the lock records it. */
 export interface LockedSkill {
     /** The skill's key under `[skills]`. */
@@ -30,6 +36,8 @@ export interface LockEntry {
     source: string;
     /** How it was fetched. */
     source_type: SourceType;
+    /** How it sits in its install directory. */
+    install: InstallKind;
     /** The clone url, or the absolute directory of a local source. */
     url: string;
     /** The folder inside the repository holding cookbook.toml, undefined for the root. */
@@ -69,6 +77,8 @@ export class LockFormatError extends CookbooksError {
 export class LockFile {
     /** The format version written to the file. */
     static readonly LOCK_VERSION = 1;
+    /** The install kind of an entry written before the lock recorded one: every such install was a copy. */
+    static readonly INSTALL_DEFAULT: InstallKind = "copy";
 
     /** The file this lock reads and writes. */
     readonly file: string;
@@ -145,6 +155,7 @@ export class LockFile {
             description: entry.description,
             source: entry.source,
             source_type: entry.source_type,
+            install: entry.install,
             url: entry.url,
             subpath: entry.subpath ?? null,
             ref: entry.ref ?? null,
@@ -187,9 +198,11 @@ export class LockFile {
         const list_skill_values = Array.isArray(map_record["skills"]) ? map_record["skills"] : [];
         const source_type = text("source_type");
         const scope = text("scope");
+        const install = optional_text("install") ?? LockFile.INSTALL_DEFAULT;
         if (
             (source_type !== "github" && source_type !== "git" && source_type !== "local")
             || (scope !== "project" && scope !== "global")
+            || (install !== "repository" && install !== "copy" && install !== "link")
         ) {
             throw new LockFormatError(options.file);
         }
@@ -199,6 +212,7 @@ export class LockFile {
             description: optional_text("description") ?? "",
             source: text("source"),
             source_type,
+            install,
             url: text("url"),
             subpath: optional_text("subpath"),
             ref: optional_text("ref"),

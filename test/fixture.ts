@@ -126,6 +126,31 @@ export class Fixture {
         return { work, url: `file://${bare}` };
     }
 
+    /** A skill repository and a cookbook repository that pins it as a submodule under skills/. */
+    make_cookbook_with_submodule(options: { name: string }): { cookbook_work: string; skill_work: string; cookbook_url: string; skill_url: string } {
+        const skill = this.make_repo({
+            name: "toolkit",
+            map_files: {
+                "skills/probe/SKILL.md": skill_text("probe"),
+                "README.md": "toolkit\n",
+            },
+        });
+        const cookbook = this.make_repo({
+            name: options.name,
+            map_files: {
+                "cookbook.toml": manifest_text({
+                    name: options.name,
+                    skills: ["probe = { path = \"skills/toolkit/skills/probe\" }"],
+                }),
+                "main.runa": MAIN_RUNA,
+            },
+        });
+        this.git(cookbook.work, "submodule", "add", "--quiet", skill.url, "skills/toolkit");
+        this.git(cookbook.work, "commit", "--quiet", "-m", "pin toolkit");
+        this.git(cookbook.work, "push", "--quiet", "origin", "HEAD:main");
+        return { cookbook_work: cookbook.work, skill_work: skill.work, cookbook_url: cookbook.url, skill_url: skill.url };
+    }
+
     /** Commit files in a work tree and push to its bare repository. */
     commit_and_push(options: { work: string; map_files: Record<string, string>; message?: string }): string {
         this.write_files(options.work, options.map_files);

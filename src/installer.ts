@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { ConflictError, ManifestError, NotFoundError } from "./errors.js";
 import type { Git } from "./git.js";
-import { type LockEntry, LockFile, type LockedSkill } from "./lock.js";
+import { type InstallKind, type LockEntry, LockFile, type LockedSkill } from "./lock.js";
 import { type CookbookManifest, Manifest } from "./manifest.js";
 import type { Scope } from "./scope.js";
 import { SkillFolder, type SkillsRunner } from "./skills_runner.js";
@@ -45,7 +45,9 @@ interface FetchedCookbook {
 /** Installs, updates and removes the cookbooks of one scope, keeping its lock file. */
 export class Installer {
     private static readonly _TEMP_PREFIX = "cookbooks-";
-    private static readonly _SET_EXCLUDED_NAMES = new Set([".git"]);
+    private static readonly _STAGING_PREFIX = ".staging-";
+    private static readonly _GIT_DIR = ".git";
+    private static readonly _SET_EXCLUDED_NAMES = new Set([Installer._GIT_DIR]);
 
     private readonly _scope: Scope;
     private readonly _git: Git;
@@ -79,18 +81,24 @@ export class Installer {
     }
 
     /**
-     * Install a cookbook, its dependencies beside it and the skills each brings.
+     * Install a cookbook, its dependencies beside it and the skills each brings. A repository root
+     * from git is installed as the repository itself, a folder inside one as a copy, and a local
+     * directory as a copy or, when linked, as a symbolic link to it.
      *
-     * @param source - where the cookbook comes from
+     * @param options - where the cookbook comes from, whether to link a local directory instead of
+     *     copying it, and whether to replace an installed repository that holds local work
      * @returns one outcome per cookbook touched, the one asked for first
+     * @throws ConflictError when an installed repository it replaces holds local work and `is_forced` is false
      */
-    async add(source: Source): Promise<InstallOutcome[]> {
+    async add(options: { source: Source; is_linked: boolean; is_forced: boolean }): Promise<InstallOutcome[]> {
         const list_outcomes: InstallOutcome[] = [];
         await this._install({
-            source,
+            source: options.source,
+            install: Installer.install_kind({ source: options.source, is_linked: options.is_linked }),
             dependency_of: undefined,
             expected_name: undefined,
             is_update: false,
+            is_forced: options.is_forced,
             set_visiting: new Set(),
             list_outcomes,
         });
@@ -98,13 +106,21 @@ export class Installer {
     }
 
     /**
-     * Move cookbooks to the newest commit of their recorded ref, or of a new one.
+     * Move cookbooks to the newest commit of their recorded ref, or of a new one. A repository is
+     * fetched and moved in place, a copy is fetched and copied again, and a link only has its skills
+     * synced.
      *
-     * @param options - the cookbook to update, every one when undefined, and the ref to move it to
+     * @param options - the cookbook to update, every one when undefined, the ref to move it to, and
+     *     whether to discard a repository's uncommitted changes
      * @returns one outcome per cookbook touched
      * @throws NotFoundError when the named cookbook is not installed in this scope
+     * @throws ConflictError when a repository has uncommitted changes and `is_forced` is false
      */
-    async update(options: { name: string | undefined; ref: string | undefined }): Promise<InstallOutcome[]> {
+    async update(options: {
+        name: string | undefined;
+        ref: string | undefined;
+        is_forced: boolean;
+    }): Promise<InstallOutcome[]> {
         const list_names = options.name === undefined ? [...this._lock.map_entries.keys()].sort() : [options.name];
         const list_outcomes: InstallOutcome[] = [];
         const set_done = new Set<string>();
@@ -126,11 +142,13 @@ export class Installer {
                     spec: entry.source,
                     location: entry.url,
                     subpath: entry.subpath,
-                    ref: options.ref ?? entry.ref,
+                    ref: entry.install === "link" ? undefined : options.ref ?? entry.ref,
                 },
+                install: entry.install,
                 dependency_of: undefined,
                 expected_name: entry.name,
                 is_update: true,
+                is_forced: options.is_forced,
                 set_visiting: new Set(),
                 list_outcomes,
             });
@@ -146,10 +164,14 @@ export class Installer {
     /**
      * Remove a cookbook, the dependencies nothing else needs and the skills only they brought.
      *
-     * @param options - the cookbook's name and whether to remove it though others depend on it
+     * A linked cookbook loses only its link, never the directory it points at.
+     *
+     * @param options - the cookbook's name and whether to remove it though others depend on it or a
+     *     repository among the removed holds local work
      * @returns what was removed
      * @throws NotFoundError when it is not installed in this scope
-     * @throws ConflictError when another cookbook depends on it and `is_forced` is false
+     * @throws ConflictError when another cookbook depends on it, or a repository to remove holds
+     *     uncommitted changes, untracked files or unpushed commits, and `is_forced` is false
      */
     async remove(options: { name: string; is_forced: boolean }): Promise<RemoveOutcome> {
         const entry = this._lock.map_entries.get(options.name);
@@ -163,9 +185,14 @@ export class Installer {
             );
         }
         const list_removed = this._collect_removals([options.name]);
+        if (!options.is_forced) {
+            for (const removed of list_removed) {
+                await this._require_disposable({ name: removed.name, dir: removed.path });
+            }
+        }
         const list_skills_removed = await this._remove_skills_of(list_removed);
         for (const removed of list_removed) {
-            fs.rmSync(removed.path, { recursive: true, force: true });
+            Installer._delete_install(removed.path);
             this._lock.map_entries.delete(removed.name);
         }
         list_removed.forEach((removed) => this._forget_dependent(removed.name));
@@ -178,15 +205,20 @@ export class Installer {
 
     private async _install(options: {
         source: Source;
+        install: InstallKind;
         dependency_of: string | undefined;
         expected_name: string | undefined;
         is_update: boolean;
+        is_forced: boolean;
         set_visiting: Set<string>;
         list_outcomes: InstallOutcome[];
     }): Promise<void> {
-        const temp_dir = fs.mkdtempSync(path.join(os.tmpdir(), Installer._TEMP_PREFIX));
+        const temp_dir = this._make_temp_dir(options.install);
         try {
-            const fetched = await this._fetch({ source: options.source, temp_dir });
+            const in_place = this._in_place_repository(options);
+            const fetched = in_place === undefined
+                ? await this._fetch({ source: options.source, temp_dir })
+                : await this._move_in_place({ entry: in_place, ref: options.source.ref, is_forced: options.is_forced });
             const name = fetched.manifest.name;
             if (options.expected_name !== undefined && name !== options.expected_name) {
                 throw new ManifestError(
@@ -217,6 +249,8 @@ export class Installer {
             const is_unchanged = (
                 options.is_update
                 && existing !== undefined
+                && options.install !== "link"
+                && existing.install === options.install
                 && fetched.commit !== undefined
                 && fetched.commit === existing.commit
                 && options.source.ref === existing.ref
@@ -228,13 +262,22 @@ export class Installer {
                     fetched,
                     parent: existing,
                     source: options.source,
+                    is_forced: options.is_forced,
                     set_visiting: options.set_visiting,
                     list_outcomes: options.list_outcomes,
                 });
                 return;
             }
-            const target = this._scope.install_dir(name);
-            this._place({ from: fetched.dir, to: target });
+            const target = in_place?.path ?? this._scope.install_dir(name);
+            if (in_place === undefined) {
+                await this._place({
+                    from: fetched.dir,
+                    to: target,
+                    name,
+                    install: options.install,
+                    is_forced: options.is_forced,
+                });
+            }
             const now = new Date().toISOString();
             const set_required_by = new Set(existing?.list_required_by ?? []);
             if (options.dependency_of !== undefined) {
@@ -246,6 +289,7 @@ export class Installer {
                 description: fetched.manifest.description,
                 source: options.source.spec,
                 source_type: options.source.type,
+                install: options.install,
                 url: options.source.location,
                 subpath: options.source.subpath,
                 ref: options.source.ref,
@@ -262,7 +306,7 @@ export class Installer {
             this._lock.write();
             this._on_progress(
                 `${existing === undefined ? "Installed" : "Updated"} ${name} ${entry.version}`
-                + ` (${Installer.short_commit(entry.commit)}) in ${target}`,
+                + ` (${Installer.short_commit(entry.commit)}, ${entry.install}) in ${target}`,
             );
             const outcome = Installer._outcome({
                 entry,
@@ -274,6 +318,7 @@ export class Installer {
                 fetched,
                 parent: entry,
                 source: options.source,
+                is_forced: options.is_forced,
                 set_visiting: options.set_visiting,
                 list_outcomes: options.list_outcomes,
             });
@@ -288,10 +333,63 @@ export class Installer {
         }
     }
 
+    private _make_temp_dir(install: InstallKind): string {
+        if (install !== "repository") {
+            return fs.mkdtempSync(path.join(os.tmpdir(), Installer._TEMP_PREFIX));
+        }
+        fs.mkdirSync(this._scope.cookbooks_dir, { recursive: true });
+        return fs.mkdtempSync(path.join(this._scope.cookbooks_dir, Installer._STAGING_PREFIX));
+    }
+
+    private _in_place_repository(options: {
+        source: Source;
+        install: InstallKind;
+        expected_name: string | undefined;
+        is_update: boolean;
+    }): LockEntry | undefined {
+        if (!options.is_update || options.install !== "repository" || options.expected_name === undefined) {
+            return undefined;
+        }
+        const existing = this._lock.map_entries.get(options.expected_name);
+        if (
+            existing === undefined
+            || existing.install !== "repository"
+            || existing.url !== options.source.location
+            || !Installer._is_repository_dir(existing.path)
+        ) {
+            return undefined;
+        }
+        return existing;
+    }
+
+    private async _move_in_place(options: {
+        entry: LockEntry;
+        ref: string | undefined;
+        is_forced: boolean;
+    }): Promise<FetchedCookbook> {
+        if (!options.is_forced) {
+            const list_changed = await this._git.changed_files(options.entry.path);
+            if (list_changed.length > 0) {
+                throw new ConflictError(
+                    `${options.entry.name} has uncommitted changes in ${list_changed.join(", ")}; `
+                    + "commit or stash them, or pass --force to discard them",
+                );
+            }
+        }
+        this._on_progress(`Fetching ${options.entry.name} from ${options.entry.url}${options.ref === undefined ? "" : `@${options.ref}`}`);
+        const commit = await this._git.move_to_ref({
+            dir: options.entry.path,
+            ref: options.ref,
+            is_forced: options.is_forced,
+        });
+        return this._read_cookbook({ dir: options.entry.path, commit, is_git: true });
+    }
+
     private async _install_dependencies(step: {
         fetched: FetchedCookbook;
         parent: LockEntry;
         source: Source;
+        is_forced: boolean;
         set_visiting: Set<string>;
         list_outcomes: InstallOutcome[];
     }): Promise<void> {
@@ -302,9 +400,14 @@ export class Installer {
                 : this._path_dependency({ parent: step.source, relative: spec.path });
             await this._install({
                 source: dependency_source,
+                install: Installer.install_kind({
+                    source: dependency_source,
+                    is_linked: spec.kind === "path" && step.parent.install === "link",
+                }),
                 dependency_of: step.parent.name,
                 expected_name: dependency_name,
                 is_update: false,
+                is_forced: step.is_forced,
                 set_visiting: step.set_visiting,
                 list_outcomes: step.list_outcomes,
             });
@@ -313,15 +416,24 @@ export class Installer {
             entry.list_required_by.includes(step.parent.name) && !set_wanted.has(entry.name)
         ));
         for (const dropped of list_dropped) {
-            dropped.list_required_by = dropped.list_required_by.filter((name) => name !== step.parent.name);
-            if (!dropped.is_direct && dropped.list_required_by.length === 0) {
-                const list_removed = this._collect_removals([dropped.name]);
-                await this._remove_skills_of(list_removed);
+            const list_remaining = dropped.list_required_by.filter((name) => name !== step.parent.name);
+            const list_removed = !dropped.is_direct && list_remaining.length === 0
+                ? this._collect_removals([dropped.name])
+                : [];
+            if (!step.is_forced) {
                 for (const removed of list_removed) {
-                    fs.rmSync(removed.path, { recursive: true, force: true });
-                    this._lock.map_entries.delete(removed.name);
-                    this._on_progress(`Removed ${removed.name}, which ${step.parent.name} no longer needs`);
+                    await this._require_disposable({ name: removed.name, dir: removed.path });
                 }
+            }
+            dropped.list_required_by = list_remaining;
+            if (list_removed.length === 0) {
+                continue;
+            }
+            await this._remove_skills_of(list_removed);
+            for (const removed of list_removed) {
+                Installer._delete_install(removed.path);
+                this._lock.map_entries.delete(removed.name);
+                this._on_progress(`Removed ${removed.name}, which ${step.parent.name} no longer needs`);
             }
         }
         this._lock.write();
@@ -372,13 +484,21 @@ export class Installer {
         if (!fs.existsSync(dir)) {
             throw new ManifestError(`${options.source.spec} has no folder ${options.source.subpath ?? ""}`);
         }
-        const manifest = Manifest.read(dir);
+        return this._read_cookbook({ dir, commit, is_git });
+    }
+
+    private async _read_cookbook(options: {
+        dir: string;
+        commit: string | undefined;
+        is_git: boolean;
+    }): Promise<FetchedCookbook> {
+        const manifest = Manifest.read(options.dir);
         for (const warning of manifest.list_warnings) {
             this._on_progress(`warning: ${warning}`);
         }
         const list_skills: LockedSkill[] = [];
         for (const [skill_name, folder] of manifest.map_skills) {
-            const skill_dir = path.join(dir, folder);
+            const skill_dir = path.join(options.dir, folder);
             if (!SkillFolder.is_skill(skill_dir)) {
                 throw new ManifestError(
                     `skill ${skill_name} of ${manifest.name}: no ${SkillFolder.SKILL_FILE} in ${folder}`
@@ -389,30 +509,69 @@ export class Installer {
                 name: skill_name,
                 installed_name: SkillFolder.installed_name(skill_dir),
                 folder,
-                commit: is_git ? await this._git.head_commit(skill_dir) : undefined,
-                tree: is_git ? await this._git.tree_of(skill_dir) : undefined,
+                commit: options.is_git ? await this._git.head_commit(skill_dir) : undefined,
+                tree: options.is_git ? await this._git.tree_of(skill_dir) : undefined,
             });
         }
         return {
-            dir,
-            commit,
+            dir: options.dir,
+            commit: options.commit,
             manifest,
             list_skills,
         };
     }
 
-    private _place(options: { from: string; to: string }): void {
+    private async _place(options: {
+        from: string;
+        to: string;
+        name: string;
+        install: InstallKind;
+        is_forced: boolean;
+    }): Promise<void> {
         const from = path.resolve(options.from);
         const to = path.resolve(options.to);
-        if (from === to || to.startsWith(`${from}${path.sep}`)) {
+        if (from === to || (options.install === "copy" && to.startsWith(`${from}${path.sep}`))) {
             throw new ConflictError(`cannot install ${from} into itself`);
         }
-        fs.rmSync(to, { recursive: true, force: true });
+        if (!options.is_forced) {
+            await this._require_disposable({ name: options.name, dir: to });
+        }
+        Installer._delete_install(to);
         fs.mkdirSync(path.dirname(to), { recursive: true });
-        fs.cpSync(from, to, {
-            recursive: true,
-            filter: (source_path) => !Installer._SET_EXCLUDED_NAMES.has(path.basename(source_path)),
-        });
+        switch (options.install) {
+            case "repository":
+                fs.renameSync(from, to);
+                break;
+            case "link":
+                fs.symlinkSync(from, to, "dir");
+                break;
+            case "copy":
+                fs.cpSync(from, to, {
+                    recursive: true,
+                    filter: (source_path) => !Installer._SET_EXCLUDED_NAMES.has(path.basename(source_path)),
+                });
+                break;
+        }
+    }
+
+    /** Refuse to delete a repository install holding changes, untracked files or commits found nowhere else. */
+    private async _require_disposable(options: { name: string; dir: string }): Promise<void> {
+        if (!Installer._is_repository_dir(options.dir)) {
+            return;
+        }
+        const list_changed = await this._git.changed_files(options.dir);
+        const list_untracked = await this._git.untracked_files(options.dir);
+        const unpushed_count = await this._git.unpushed_commit_count(options.dir);
+        const list_reasons = [
+            ...(list_changed.length > 0 ? [`uncommitted changes in ${list_changed.join(", ")}`] : []),
+            ...(list_untracked.length > 0 ? [`untracked files ${list_untracked.join(", ")}`] : []),
+            ...(unpushed_count > 0 ? [`${unpushed_count} commit${unpushed_count === 1 ? "" : "s"} on no remote branch or tag`] : []),
+        ];
+        if (list_reasons.length > 0) {
+            throw new ConflictError(
+                `${options.name} in ${options.dir} has ${list_reasons.join("; ")}; pass --force to delete them`,
+            );
+        }
     }
 
     private async _sync_skills(options: {
@@ -518,6 +677,39 @@ export class Installer {
         ) {
             options.entry.list_required_by.push(options.dependency_of);
         }
+    }
+
+    /** Delete an install directory, or only the link when it is one. */
+    private static _delete_install(dir: string): void {
+        const stats = fs.lstatSync(dir, { throwIfNoEntry: false });
+        if (stats === undefined) {
+            return;
+        }
+        if (stats.isSymbolicLink()) {
+            fs.unlinkSync(dir);
+            return;
+        }
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    /** Whether a directory, not a link to one, is the root of a git repository. */
+    private static _is_repository_dir(dir: string): boolean {
+        const stats = fs.lstatSync(dir, { throwIfNoEntry: false });
+        return stats !== undefined && stats.isDirectory() && fs.existsSync(path.join(dir, Installer._GIT_DIR));
+    }
+
+    /**
+     * How a cookbook from a source is installed: a repository root from git as the repository, a folder
+     * inside one as a copy, and a local directory as a copy, or as a link when asked.
+     *
+     * @param options - the source, and whether a local directory is to be linked
+     * @returns the install kind
+     */
+    static install_kind(options: { source: Source; is_linked: boolean }): InstallKind {
+        if (options.source.type === "local") {
+            return options.is_linked ? "link" : "copy";
+        }
+        return options.source.subpath === undefined ? "repository" : "copy";
     }
 
     private static _is_direct(options: {

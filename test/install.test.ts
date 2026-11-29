@@ -14,31 +14,6 @@ afterEach(() => {
     fixture.dispose();
 });
 
-/** A skill repository and a cookbook repository that pins it as a submodule under skills/. */
-function make_cookbook_with_submodule(options: { name: string }): { cookbook_work: string; skill_work: string; cookbook_url: string; skill_url: string } {
-    const skill = fixture.make_repo({
-        name: "toolkit",
-        map_files: {
-            "skills/probe/SKILL.md": skill_text("probe"),
-            "README.md": "toolkit\n",
-        },
-    });
-    const cookbook = fixture.make_repo({
-        name: options.name,
-        map_files: {
-            "cookbook.toml": manifest_text({
-                name: options.name,
-                skills: ["probe = { path = \"skills/toolkit/skills/probe\" }"],
-            }),
-            "main.runa": MAIN_RUNA,
-        },
-    });
-    fixture.git(cookbook.work, "submodule", "add", "--quiet", skill.url, "skills/toolkit");
-    fixture.git(cookbook.work, "commit", "--quiet", "-m", "pin toolkit");
-    fixture.git(cookbook.work, "push", "--quiet", "origin", "HEAD:main");
-    return { cookbook_work: cookbook.work, skill_work: skill.work, cookbook_url: cookbook.url, skill_url: skill.url };
-}
-
 test("add from a local path installs into .cookbooks, records the lock and installs its skills", async () => {
     const source = path.join(fixture.work, "local-book");
     fixture.write_files(source, {
@@ -62,6 +37,7 @@ test("add from a local path installs into .cookbooks, records the lock and insta
     const entry = lock.cookbooks["local-book"];
     assert.ok(entry !== undefined);
     assert.equal(entry["source_type"], "local");
+    assert.equal(entry["install"], "copy");
     assert.equal(entry["url"], source);
     assert.equal(entry["commit"], null);
     assert.equal(entry["path"], installed);
@@ -75,7 +51,7 @@ test("add from a local path installs into .cookbooks, records the lock and insta
 });
 
 test("add from a git url at a tag checks out that tag, with its submodules", async () => {
-    const repos = make_cookbook_with_submodule({ name: "tagged" });
+    const repos = fixture.make_cookbook_with_submodule({ name: "tagged" });
     const tagged_commit = fixture.tag_and_push({ work: repos.cookbook_work, tag: "v0.1.0" });
     fixture.commit_and_push({ work: repos.cookbook_work, map_files: { "main.runa": `${MAIN_RUNA}\n` } });
     const result = await fixture.run(["add", `${repos.cookbook_url}@v0.1.0`, "--json"]);
@@ -84,9 +60,14 @@ test("add from a git url at a tag checks out that tag, with its submodules", asy
     assert.equal(cookbook["commit"], tagged_commit);
     assert.equal(cookbook["ref"], "v0.1.0");
     assert.equal(cookbook["source_type"], "git");
+    assert.equal(cookbook["install"], "repository");
     const installed = path.join(fixture.project, ".cookbooks", "tagged");
     assert.ok(fs.existsSync(path.join(installed, "skills/toolkit/skills/probe/SKILL.md")));
-    assert.ok(!fs.existsSync(path.join(installed, ".git")));
+    assert.equal(fixture.git(installed, "rev-parse", "HEAD"), tagged_commit);
+    assert.equal(fixture.git(installed, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD");
+    assert.equal(fixture.git(installed, "status", "--porcelain"), "");
+    assert.equal(fixture.git(path.join(installed, "skills/toolkit"), "rev-parse", "--is-shallow-repository"), "false");
+    assert.deepEqual(fs.readdirSync(path.join(fixture.project, ".cookbooks")), ["tagged"]);
     assert.deepEqual(fixture.skills_runner.list_added_folders, [path.join(installed, "skills/toolkit/skills/probe")]);
     const list_skills = cookbook["skills"] as Record<string, unknown>[];
     assert.equal(list_skills[0]?.["commit"], fixture.git(repos.skill_work, "rev-parse", "HEAD"));
@@ -109,8 +90,10 @@ test("add owner/repo/subpath installs the cookbook in that folder", async () => 
     assert.equal(cookbook["subpath"], "cookbooks/alpha");
     assert.equal(cookbook["source"], "acme/monorepo/cookbooks/alpha");
     const installed = path.join(fixture.project, ".cookbooks", "alpha");
+    assert.equal(cookbook["install"], "copy");
     assert.ok(fs.existsSync(path.join(installed, "main.runa")));
     assert.ok(!fs.existsSync(path.join(installed, "README.md")));
+    assert.ok(!fs.existsSync(path.join(installed, ".git")));
 });
 
 test("add installs git and path dependencies beside the cookbook, recursively", async () => {
@@ -154,6 +137,11 @@ test("add installs git and path dependencies beside the cookbook, recursively", 
     }
     const lock = fixture.read_lock(fixture.project_lock);
     assert.equal(lock.cookbooks["helper"]?.["subpath"], "helper");
+    assert.equal(lock.cookbooks["top"]?.["install"], "copy");
+    assert.equal(lock.cookbooks["helper"]?.["install"], "copy");
+    assert.equal(lock.cookbooks["base"]?.["install"], "repository");
+    assert.ok(fs.existsSync(path.join(fixture.project, ".cookbooks", "base", ".git")));
+    assert.ok(!fs.existsSync(path.join(fixture.project, ".cookbooks", "helper", ".git")));
     assert.equal(lock.cookbooks["helper"]?.["direct"], false);
     assert.deepEqual(lock.cookbooks["base"]?.["required_by"], ["helper", "top"]);
     assert.deepEqual(fixture.skills_runner.list_added_folders, [path.join(fixture.project, ".cookbooks/base/skills/shared")]);
@@ -205,7 +193,7 @@ test("list shows both scopes, and --json gives every lock field", async () => {
     const list_cookbooks = all.json["cookbooks"] as Record<string, unknown>[];
     assert.deepEqual(list_cookbooks.map((cookbook) => [cookbook["name"], cookbook["scope"]]), [["one", "project"], ["two", "global"]]);
     assert.deepEqual(Object.keys(list_cookbooks[0] ?? {}).sort(), [
-        "commit", "description", "direct", "installed_at", "name", "path", "ref", "required_by", "scope",
+        "commit", "description", "direct", "install", "installed_at", "name", "path", "ref", "required_by", "scope",
         "skills", "source", "source_type", "subpath", "updated_at", "url", "version",
     ]);
     const global_only = await fixture.run(["ls", "-g", "--json"]);
@@ -274,7 +262,7 @@ test("remove --force removes a cookbook others depend on", async () => {
 });
 
 test("update moves to the newest commit and reinstalls only skills whose submodule changed", async () => {
-    const repos = make_cookbook_with_submodule({ name: "moving" });
+    const repos = fixture.make_cookbook_with_submodule({ name: "moving" });
     assert.equal((await fixture.run(["add", repos.cookbook_url])).exit_code, 0);
     fixture.skills_runner.clear();
 
