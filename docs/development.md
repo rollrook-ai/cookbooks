@@ -12,11 +12,11 @@ TypeScript in strict mode, ESM, Node 18.17 or later, one runtime dependency (smo
 | Module | Owns |
 |---|---|
 | `cli.ts` | argument parsing, the commands, human and `--json` output |
-| `installer.ts` | add, update and remove in one scope: fetching, dependencies, skills, the lock |
+| `installer.ts` | add, update and remove in one scope: fetching, placing as a repository, copy or link, dependencies, skills, the lock |
 | `lock.ts` | `cookbooks-lock.json` and its JSON form |
 | `manifest.ts` | reading, checking and editing cookbook.toml |
 | `source.ts` | what a source string means |
-| `git.ts` | the git command line |
+| `git.ts` | the git command line: clones, checking out and moving to a ref, the state of a work tree |
 | `skills_runner.ts` | the `npx skills` invocation, behind the `SkillsRunner` interface |
 | `checker.ts` | the compile check, behind the `RunaChecker` interface |
 | `cookbook_skills.ts` | `skill add` and `skill remove` |

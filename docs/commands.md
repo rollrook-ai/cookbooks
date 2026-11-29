@@ -10,7 +10,7 @@ with exit code 1. The codes are `usage`, `source`, `manifest`, `git`, `skills`, 
 
 ## add
 
-    cookbooks add <source>[@ref] [-g] [-y] [--json]        (alias: a)
+    cookbooks add <source>[@ref] [-g] [-y] [--link] [--force] [--json]        (alias: a)
 
 | Source | Means |
 |---|---|
@@ -18,11 +18,13 @@ with exit code 1. The codes are `usage`, `source`, `manifest`, `git`, `skills`, 
 | `owner/repo/sub/folder` | the cookbook in `sub/folder` of that repository |
 | `https://github.com/owner/repo/tree/<ref>/<folder>` | the same, with the ref |
 | `https://…`, `ssh://…`, `git@host:owner/repo.git` | any git URL |
-| `./dir`, `/abs/dir`, `~/dir` | a directory on this machine, copied as it is |
+| `./dir`, `/abs/dir`, `~/dir` | a directory on this machine, copied as it is, or linked with `--link` |
 
 `@ref` is a tag, branch or commit; without it the default branch is followed. An existing directory always wins over the other readings, so a folder named `owner/repo` in the current directory is a local source. `COOKBOOKS_GITHUB_BASE` points `owner/repo` at another host (a mirror, or a directory of bare repositories in tests).
 
-`-g` installs into `~/.cookbooks` and the global lock instead of `./.cookbooks` and `./cookbooks-lock.json`. `-y` is accepted as `npx skills` accepts it; cookbooks never prompts.
+A repository root (`owner/repo`, a git URL) is installed as the git repository itself, at the ref: a branch tracking origin, a tag or commit detached. A folder inside a repository is installed as a copy without `.git`, and so is a local directory. `--link` installs a local directory as a symbolic link to it instead, for authoring a checkout in place; it refuses any other source with `usage`. The lock records which as `install`; see [installing.md](installing.md#fetching).
+
+`-g` installs into `~/.cookbooks` and the global lock instead of `./.cookbooks` and `./cookbooks-lock.json`. `-y` is accepted as `npx skills` accepts it; cookbooks never prompts. Adding over an installed repository that holds uncommitted changes, untracked files or unpushed commits is refused with `conflict`; `--force` replaces it anyway.
 
 ```json
 {
@@ -35,6 +37,7 @@ with exit code 1. The codes are `usage`, `source`, `manifest`, `git`, `skills`, 
     "description": "Optimize a GPU kernel with G-Watch within a time budget.",
     "source": "rollrook-ai/gwatch-cookbook",
     "source_type": "github",
+    "install": "repository",
     "url": "https://github.com/rollrook-ai/gwatch-cookbook.git",
     "subpath": null,
     "ref": "v0.1.0",
@@ -68,19 +71,20 @@ with exit code 1. The codes are `usage`, `source`, `manifest`, `git`, `skills`, 
 
     cookbooks list [-g | -p] [--json]                       (alias: ls)
 
-Both scopes by default, project first; `-g` or `-p` shows one. `--json` gives `{"ok": true, "command": "list", "cookbooks": [<lock entry>, …]}`, each entry as under `add` without `status`.
+Both scopes by default, project first; `-g` or `-p` shows one. `--json` gives `{"ok": true, "command": "list", "cookbooks": [<lock entry>, …]}`, each entry as under `add` without `status`, plus `dirty`: for a `repository`, whether its tracked files differ from HEAD (`git status --porcelain --untracked-files=no` is not empty); `null` for a copy, a link, or a repository whose directory is gone.
 
 ```
 Project cookbooks
-  gwatch-cuda-auto-optimization 0.1.0  rollrook-ai/gwatch-cookbook@v0.1.0  2b8a34b
-  runa-authoring 0.1.0  https://github.com/rollrook-ai/runa-authoring@v0.1.0  91c0d2e  (dependency of gwatch-cuda-auto-optimization)
+  gwatch-cuda-auto-optimization 0.1.0  rollrook-ai/gwatch-cookbook@v0.1.0  2b8a34b  repository, uncommitted changes
+  runa-authoring 0.1.0  https://github.com/rollrook-ai/runa-authoring@v0.1.0  91c0d2e  repository  (dependency of gwatch-cuda-auto-optimization)
+  my-book 0.1.0  /work/my-book  no commit  link to /work/my-book
 ```
 
 ## remove
 
     cookbooks remove <name...> [-g] [--force] [--json]      (alias: rm)
 
-Removes the cookbook's directory and lock entry, then every dependency that was installed only for it and that nothing else still needs, then the skills only those cookbooks brought, through `npx -y skills remove <names…> --yes [--global]`. A skill another installed cookbook of the same scope also brings stays. A cookbook another one depends on is refused with `conflict` unless `--force` is given.
+Removes the cookbook's directory and lock entry, then every dependency that was installed only for it and that nothing else still needs, then the skills only those cookbooks brought, through `npx -y skills remove <names…> --yes [--global]`. A skill another installed cookbook of the same scope also brings stays. A linked cookbook loses only its link, never the directory it points at. Refused with `conflict` unless `--force` is given: a cookbook another one depends on, and a repository among those removed that holds uncommitted changes, untracked files or commits on no remote branch or tag, since removing it would lose them.
 
 ```json
 {
@@ -94,9 +98,15 @@ Removes the cookbook's directory and lock entry, then every dependency that was 
 
 ## update
 
-    cookbooks update [name[@ref]] [-g | -p] [--json]        (alias: upgrade)
+    cookbooks update [name[@ref]] [-g | -p] [--force] [--json]        (alias: upgrade)
 
-Without a name, every cookbook of both scopes (or of the one `-g`/`-p` names). Each is cloned again at its recorded ref, or at `@ref`, which then becomes the recorded ref. When the commit is the one installed it is `unchanged`; otherwise the directory is replaced and `updated`, and each skill is reinstalled only if its folder's tree changed (see [installing.md](installing.md#skills)). Skills the new version no longer declares are removed. A local source is always copied again and all its skills reinstalled. New dependencies are installed; dependencies the new version dropped are removed when nothing else needs them.
+Without a name, every cookbook of both scopes (or of the one `-g`/`-p` names). Each moves to the newest commit of its recorded ref, or of `@ref`, which then becomes the recorded ref:
+
+- a `repository` is fetched and moved in place: a branch fast-forwarded (unpushed local commits stay), a tag or commit checked out detached, the submodules updated. While it has tracked changes the update is refused with `conflict`, naming the files, and so is a branch that has diverged from origin; `--force` discards the changes and resets the branch.
+- a `copy` is cloned or copied again and its directory replaced.
+- a `link` is left as it is; only its skills are synced.
+
+When the commit is the one installed it is `unchanged`; otherwise it is `updated`, and each skill is reinstalled only if its folder's tree changed (see [installing.md](installing.md#skills)). Skills the new version no longer declares are removed. A local source, copied or linked, has all its skills reinstalled. New dependencies are installed; dependencies the new version dropped are removed when nothing else needs them.
 
 ```json
 {
@@ -107,6 +117,7 @@ Without a name, every cookbook of both scopes (or of the one `-g`/`-p` names). E
       "name": "gwatch-cuda-auto-optimization",
       "scope": "project",
       "status": "updated",
+      "install": "repository",
       "ref": "main",
       "from": "2b8a34b4536013e9d2476a68e41af450d7b20f91",
       "to": "7d01c3e5d2a1f1b8b5c0f6f25c7e0f7a3b9a4c11",
@@ -121,7 +132,7 @@ Without a name, every cookbook of both scopes (or of the one `-g`/`-p` names). E
 
     cookbooks info <name> [-g | -p] [--json]
 
-Looks in the project, then the global scope. `--json` gives the lock entry under `cookbook`, with `entry` (from its cookbook.toml), `dependencies` (the names it declares) and `is_present` (whether its directory still holds a cookbook.toml).
+Looks in the project, then the global scope. `--json` gives the lock entry under `cookbook`, with `dirty` (as under `list`), `entry` (from its cookbook.toml), `dependencies` (the names it declares) and `is_present` (whether its directory still holds a cookbook.toml).
 
 ## init
 
