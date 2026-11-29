@@ -193,7 +193,7 @@ test("list shows both scopes, and --json gives every lock field", async () => {
     const list_cookbooks = all.json["cookbooks"] as Record<string, unknown>[];
     assert.deepEqual(list_cookbooks.map((cookbook) => [cookbook["name"], cookbook["scope"]]), [["one", "project"], ["two", "global"]]);
     assert.deepEqual(Object.keys(list_cookbooks[0] ?? {}).sort(), [
-        "commit", "description", "direct", "install", "installed_at", "name", "path", "ref", "required_by", "scope",
+        "commit", "description", "direct", "dirty", "install", "installed_at", "name", "path", "ref", "required_by", "scope",
         "skills", "source", "source_type", "subpath", "updated_at", "url", "version",
     ]);
     const global_only = await fixture.run(["ls", "-g", "--json"]);

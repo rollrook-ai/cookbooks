@@ -227,6 +227,30 @@ test("add --link refuses a source that is not on this machine", async () => {
     assert.equal(error_of(result.json)["code"], "usage");
 });
 
+test("list and info show the install kind and whether a repository is dirty", async () => {
+    const book = make_book("shown");
+    assert.equal((await fixture.run(["add", book.url])).exit_code, 0);
+    const clean = await fixture.run(["ls", "--json"]);
+    const list_clean = clean.json["cookbooks"] as Record<string, unknown>[];
+    assert.equal(list_clean[0]?.["install"], "repository");
+    assert.equal(list_clean[0]?.["dirty"], false);
+
+    fs.appendFileSync(path.join(book.installed, "main.runa"), "\n");
+    const dirty = await fixture.run(["ls", "--json"]);
+    assert.equal((dirty.json["cookbooks"] as Record<string, unknown>[])[0]?.["dirty"], true);
+    assert.match((await fixture.run(["ls"])).stdout, /shown 0\.1\.0 .* repository, uncommitted changes/);
+    const info = await fixture.run(["info", "shown", "--json"]);
+    assert.equal((info.json["cookbook"] as Record<string, unknown>)["dirty"], true);
+    assert.match((await fixture.run(["info", "shown"])).stdout, /Install: +repository, uncommitted changes/);
+
+    const copy_source = path.join(fixture.work, "copied");
+    fixture.write_files(copy_source, { "cookbook.toml": manifest_text({ name: "copied" }), "main.runa": MAIN_RUNA });
+    assert.equal((await fixture.run(["add", copy_source])).exit_code, 0);
+    const copied = await fixture.run(["info", "copied", "--json"]);
+    assert.equal((copied.json["cookbook"] as Record<string, unknown>)["install"], "copy");
+    assert.equal((copied.json["cookbook"] as Record<string, unknown>)["dirty"], null);
+});
+
 test("a lock entry written before the install kind was recorded reads as a copy", async () => {
     const source = path.join(fixture.work, "old");
     fixture.write_files(source, { "cookbook.toml": manifest_text({ name: "old" }), "main.runa": MAIN_RUNA });

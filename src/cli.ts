@@ -344,11 +344,15 @@ export class Cli {
         });
     }
 
-    private _list(flags: CliFlags): CommandResult {
+    private async _list(flags: CliFlags): Promise<CommandResult> {
         const list_entries: LockEntry[] = [];
         for (const kind of this._list_scope_kinds(flags)) {
             const lock = LockFile.read(this._scope(kind).lock_path);
             list_entries.push(...[...lock.map_entries.values()].sort((a, b) => a.name.localeCompare(b.name)));
+        }
+        const map_dirty = new Map<LockEntry, boolean | undefined>();
+        for (const entry of list_entries) {
+            map_dirty.set(entry, await Installer.is_dirty({ entry, git: this._git }));
         }
         const list_lines: string[] = [];
         if (list_entries.length === 0) {
@@ -365,7 +369,7 @@ export class Cli {
                 const dependency = entry.is_direct ? "" : `  (dependency of ${entry.list_required_by.join(", ")})`;
                 list_lines.push(
                     `  ${entry.name} ${entry.version}  ${entry.source}${ref}  ${Installer.short_commit(entry.commit)}`
-                    + `  ${Cli._install_text(entry)}${dependency}`,
+                    + `  ${Cli._install_text({ entry, is_dirty: map_dirty.get(entry) })}${dependency}`,
                 );
             }
             list_lines.push("");
@@ -374,7 +378,10 @@ export class Cli {
             list_lines: list_lines.length > 0 && list_lines[list_lines.length - 1] === "" ? list_lines.slice(0, -1) : list_lines,
             map_json: {
                 command: "list",
-                cookbooks: list_entries.map((entry) => LockFile.entry_to_wire(entry)),
+                cookbooks: list_entries.map((entry) => ({
+                    ...LockFile.entry_to_wire(entry),
+                    dirty: map_dirty.get(entry) ?? null,
+                })),
             },
         });
     }
@@ -465,7 +472,7 @@ export class Cli {
         throw new NotFoundError(`${options.name} is not installed`);
     }
 
-    private _info(options: { list_args: string[]; flags: CliFlags }): CommandResult {
+    private async _info(options: { list_args: string[]; flags: CliFlags }): Promise<CommandResult> {
         const name = Cli._exactly_one({ list_args: options.list_args, what: "info <name>" });
         const kind = this._find_scope({ name, flags: options.flags });
         const entry = LockFile.read(this._scope(kind).lock_path).map_entries.get(name);
@@ -477,12 +484,13 @@ export class Cli {
             manifest = Manifest.read(entry.path);
         }
         const list_dependencies = manifest === undefined ? [] : [...manifest.map_dependencies.keys()];
+        const is_dirty = await Installer.is_dirty({ entry, git: this._git });
         const list_lines = [
             `${entry.name} ${entry.version}`,
             ...(entry.description === "" ? [] : [`  ${entry.description}`]),
             `  Source:       ${entry.source}${entry.ref === undefined ? "" : `@${entry.ref}`} (${entry.source_type})`,
             `  Commit:       ${entry.commit ?? "none"}`,
-            `  Install:      ${Cli._install_text(entry)}`,
+            `  Install:      ${Cli._install_text({ entry, is_dirty })}`,
             `  Scope:        ${entry.scope}`,
             `  Path:         ${entry.path}`,
             `  Entry:        ${manifest?.entry ?? Manifest.ENTRY_DEFAULT}${manifest === undefined ? " (directory missing)" : ""}`,
@@ -499,6 +507,7 @@ export class Cli {
                 command: "info",
                 cookbook: {
                     ...LockFile.entry_to_wire(entry),
+                    dirty: is_dirty ?? null,
                     entry: manifest?.entry ?? null,
                     dependencies: list_dependencies,
                     is_present: manifest !== undefined,
@@ -663,8 +672,11 @@ export class Cli {
         });
     }
 
-    private static _install_text(entry: LockEntry): string {
-        return entry.install === "link" ? `link to ${entry.url}` : entry.install;
+    private static _install_text(options: { entry: LockEntry; is_dirty: boolean | undefined }): string {
+        if (options.entry.install === "link") {
+            return `link to ${options.entry.url}`;
+        }
+        return options.is_dirty === true ? `${options.entry.install}, uncommitted changes` : options.entry.install;
     }
 
     private static _outcome_json(outcome: InstallOutcome): Record<string, unknown> {

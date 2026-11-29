@@ -712,6 +712,19 @@ export class Installer {
         return options.source.subpath === undefined ? "repository" : "copy";
     }
 
+    /**
+     * Whether a repository install's tracked files differ from its HEAD.
+     *
+     * @param options - the lock entry and the git client
+     * @returns true or false for a repository install, undefined for a copy, a link, or a directory gone
+     */
+    static async is_dirty(options: { entry: LockEntry; git: Git }): Promise<boolean | undefined> {
+        if (options.entry.install !== "repository" || !Installer._is_repository_dir(options.entry.path)) {
+            return undefined;
+        }
+        return (await options.git.changed_files(options.entry.path)).length > 0;
+    }
+
     private static _is_direct(options: {
         existing: LockEntry | undefined;
         dependency_of: string | undefined;
