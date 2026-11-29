@@ -1,0 +1,36 @@
+# Development
+
+TypeScript in strict mode, ESM, Node 18.17 or later, one runtime dependency (smol-toml). It follows the house TypeScript conventions (humanize's typescript-coding-conventions.md): snake_case names, container prefixes, an options object for more than two parameters, TSDoc on every export.
+
+    npm install
+    npm run build        # src/ to dist/, bin dist/bin.js
+    npm test             # src/ and test/ to build/, then node --test
+    node dist/bin.js --help
+
+## Modules
+
+| Module | Owns |
+|---|---|
+| `cli.ts` | argument parsing, the commands, human and `--json` output |
+| `installer.ts` | add, update and remove in one scope: fetching, dependencies, skills, the lock |
+| `lock.ts` | `cookbooks-lock.json` and its JSON form |
+| `manifest.ts` | reading, checking and editing cookbook.toml |
+| `source.ts` | what a source string means |
+| `git.ts` | the git command line |
+| `skills_runner.ts` | the `npx skills` invocation, behind the `SkillsRunner` interface |
+| `checker.ts` | the compile check, behind the `RunaChecker` interface |
+| `cookbook_skills.ts` | `skill add` and `skill remove` |
+| `scaffold.ts` | `init` |
+
+`RunaChecker` is the seam for the compiler: `RunaCcCliChecker` runs the `runa-cc` on PATH, and a checker that loads runa-cc's WebAssembly module and calls `runa_cc_check_cookbook` with the cookbook as JSON (runa-cc's docs/modules.md) can replace it without touching anything else. The same goes for `SkillsRunner`, which tests replace with a recorder.
+
+## Tests
+
+The tests use node:test and never touch the network, the user's git configuration or their skills. Each test builds a sandbox (`test/fixture.ts`): a temporary directory with a fake home, a project, work trees and bare repositories, and an environment of its own:
+
+- `GIT_CONFIG_GLOBAL` points at an empty file and `GIT_CONFIG_NOSYSTEM=1`, so no user or system configuration is read;
+- `protocol.file.allow=always` and `init.defaultBranch=main` are set through `GIT_CONFIG_COUNT`, so submodules can clone from `file://` URLs;
+- `COOKBOOKS_GITHUB_BASE=file://<sandbox>/repos` turns `owner/repo` into a bare repository in the sandbox;
+- `npx skills` is replaced by a `SkillsRunner` that records its calls, and runa-cc by a checker whose PATH holds nothing or a shell script.
+
+To try the real `npx skills` by hand, run the built CLI in a scratch directory with `HOME` pointed at a scratch home, so neither the project's nor the home's skills directories are the user's.

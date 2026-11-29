@@ -1,0 +1,19 @@
+# cookbooks
+
+`cookbooks` installs Runa cookbooks on a machine, the way `npx skills` installs agent skills. It fetches a cookbook from GitHub, any git URL or a local directory, puts its dependencies beside it, installs the skills it brings for Claude Code and Codex, and records all of it in a lock file that rook and RollRook read. It also scaffolds new cookbooks, pins their skills as git submodules and compile-checks them with runa-cc.
+
+## Usage
+
+    npx cookbooks add rollrook-ai/gwatch-cookbook        # into ./.cookbooks
+    npx cookbooks add rollrook-ai/gwatch-cookbook -g     # into ~/.cookbooks
+    npx cookbooks ls
+    npx cookbooks update
+    npx cookbooks rm gwatch-cuda-auto-optimization
+
+To write a cookbook:
+
+    npx cookbooks init my-cookbook && cd my-cookbook && git init
+    npx cookbooks skill add rollrook-ai/G-Watch@v1.0 --path skills/gwatch-cuda-pc-sampling
+    npx cookbooks check
+
+Every command takes `--json`. See [docs/commands.md](docs/commands.md) for every command, flag and JSON shape, [docs/installing.md](docs/installing.md) for how installs, dependencies, skills and the lock file work, and [docs/development.md](docs/development.md) for building and testing.

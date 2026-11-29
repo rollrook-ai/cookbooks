@@ -1,0 +1,180 @@
+# Commands
+
+Every command takes `--json`: it then prints one JSON object on standard output and nothing else there, with `"ok"` and `"command"` first. Progress lines, and everything `npx skills` and git print, go to standard error. A failure under `--json` is
+
+```json
+{ "ok": false, "command": "add", "error": { "code": "usage", "message": "usage: cookbooks add <source>" } }
+```
+
+with exit code 1. The codes are `usage`, `source`, `manifest`, `git`, `skills`, `lock`, `not_found`, `conflict` and `process`.
+
+## add
+
+    cookbooks add <source>[@ref] [-g] [-y] [--json]        (alias: a)
+
+| Source | Means |
+|---|---|
+| `owner/repo` | `https://github.com/owner/repo.git`, default branch |
+| `owner/repo/sub/folder` | the cookbook in `sub/folder` of that repository |
+| `https://github.com/owner/repo/tree/<ref>/<folder>` | the same, with the ref |
+| `https://…`, `ssh://…`, `git@host:owner/repo.git` | any git URL |
+| `./dir`, `/abs/dir`, `~/dir` | a directory on this machine, copied as it is |
+
+`@ref` is a tag, branch or commit; without it the default branch is followed. An existing directory always wins over the other readings, so a folder named `owner/repo` in the current directory is a local source. `COOKBOOKS_GITHUB_BASE` points `owner/repo` at another host (a mirror, or a directory of bare repositories in tests).
+
+`-g` installs into `~/.cookbooks` and the global lock instead of `./.cookbooks` and `./cookbooks-lock.json`. `-y` is accepted as `npx skills` accepts it; cookbooks never prompts.
+
+```json
+{
+  "ok": true,
+  "command": "add",
+  "scope": "project",
+  "cookbook": {
+    "name": "gwatch-cuda-auto-optimization",
+    "version": "0.1.0",
+    "description": "Optimize a GPU kernel with G-Watch within a time budget.",
+    "source": "rollrook-ai/gwatch-cookbook",
+    "source_type": "github",
+    "url": "https://github.com/rollrook-ai/gwatch-cookbook.git",
+    "subpath": null,
+    "ref": "v0.1.0",
+    "commit": "2b8a34b4536013e9d2476a68e41af450d7b20f91",
+    "path": "/work/app/.cookbooks/gwatch-cuda-auto-optimization",
+    "scope": "project",
+    "direct": true,
+    "required_by": [],
+    "skills": [
+      {
+        "name": "gwatch-cuda-pc-sampling",
+        "installed_name": "gwatch-cuda-pc-sampling",
+        "folder": "skills/G-Watch/skills/gwatch-cuda-pc-sampling",
+        "commit": "c95acda44f954658891ae7b0454f72ac22739179",
+        "tree": "4831184fb757fc1d9083fe46ebaa45b479e2e9c3"
+      }
+    ],
+    "installed_at": "2026-11-29T16:42:34.512Z",
+    "updated_at": "2026-11-29T16:42:34.512Z",
+    "status": "installed",
+    "skills_installed": ["gwatch-cuda-pc-sampling"]
+  },
+  "dependencies": [],
+  "skills_installed": ["gwatch-cuda-pc-sampling"]
+}
+```
+
+`cookbook` is the lock entry (see [installing.md](installing.md#the-lock-file)) with `status` and the skills this run installed. `dependencies` lists every other cookbook the run touched, each with a `status`: `installed`, `updated` (reinstalled from a different source) or `kept` (already installed from the same source and ref). `skills_installed` is every skill installed across them.
+
+## list
+
+    cookbooks list [-g | -p] [--json]                       (alias: ls)
+
+Both scopes by default, project first; `-g` or `-p` shows one. `--json` gives `{"ok": true, "command": "list", "cookbooks": [<lock entry>, …]}`, each entry as under `add` without `status`.
+
+```
+Project cookbooks
+  gwatch-cuda-auto-optimization 0.1.0  rollrook-ai/gwatch-cookbook@v0.1.0  2b8a34b
+  runa-authoring 0.1.0  https://github.com/rollrook-ai/runa-authoring@v0.1.0  91c0d2e  (dependency of gwatch-cuda-auto-optimization)
+```
+
+## remove
+
+    cookbooks remove <name...> [-g] [--force] [--json]      (alias: rm)
+
+Removes the cookbook's directory and lock entry, then every dependency that was installed only for it and that nothing else still needs, then the skills only those cookbooks brought, through `npx -y skills remove <names…> --yes [--global]`. A skill another installed cookbook of the same scope also brings stays. A cookbook another one depends on is refused with `conflict` unless `--force` is given.
+
+```json
+{
+  "ok": true,
+  "command": "remove",
+  "scope": "project",
+  "removed": [{ "name": "app", "scope": "project", "path": "/work/app/.cookbooks/app" }],
+  "skills_removed": ["app-skill"]
+}
+```
+
+## update
+
+    cookbooks update [name[@ref]] [-g | -p] [--json]        (alias: upgrade)
+
+Without a name, every cookbook of both scopes (or of the one `-g`/`-p` names). Each is cloned again at its recorded ref, or at `@ref`, which then becomes the recorded ref. When the commit is the one installed it is `unchanged`; otherwise the directory is replaced and `updated`, and each skill is reinstalled only if its folder's tree changed (see [installing.md](installing.md#skills)). Skills the new version no longer declares are removed. A local source is always copied again and all its skills reinstalled. New dependencies are installed; dependencies the new version dropped are removed when nothing else needs them.
+
+```json
+{
+  "ok": true,
+  "command": "update",
+  "updates": [
+    {
+      "name": "gwatch-cuda-auto-optimization",
+      "scope": "project",
+      "status": "updated",
+      "ref": "main",
+      "from": "2b8a34b4536013e9d2476a68e41af450d7b20f91",
+      "to": "7d01c3e5d2a1f1b8b5c0f6f25c7e0f7a3b9a4c11",
+      "skills_installed": ["gwatch-cuda-pc-sampling"],
+      "skills_removed": []
+    }
+  ]
+}
+```
+
+## info
+
+    cookbooks info <name> [-g | -p] [--json]
+
+Looks in the project, then the global scope. `--json` gives the lock entry under `cookbook`, with `entry` (from its cookbook.toml), `dependencies` (the names it declares) and `is_present` (whether its directory still holds a cookbook.toml).
+
+## init
+
+    cookbooks init [dir] [--name <name>] [--json]
+
+Writes `cookbook.toml`, `main.runa` (a `task main` and `start main`), `skills/.gitkeep` and `README.md` into `dir` (default: the current directory), creating it. The name defaults to the directory's name, lowercased with other characters turned to `-`. A directory that already has a cookbook.toml is refused; other files already there are left alone. It does not run `git init`; `skill add` needs one.
+
+```json
+{ "ok": true, "command": "init", "name": "my-book", "dir": "/work/my-book", "files": ["cookbook.toml", "main.runa", "skills/.gitkeep", "README.md"] }
+```
+
+## skill add, skill remove
+
+    cookbooks skill add <owner/repo | git url>[@ref] [--path <folder>] [--name <name>] [--dir <cookbook>] [--json]
+    cookbooks skill remove <name> [--dir <cookbook>] [--json]       (alias: skill rm)
+
+Work on the cookbook in `--dir` (default: the current directory), which must be inside a git work tree.
+
+`skill add` runs `git submodule add <url> skills/<repo>`, checks out `@ref` in it and stages it, then adds `<name> = { path = "skills/<repo>/<folder>" }` under `[skills]` and stages cookbook.toml. The folder is `--path`, else the subpath of an `owner/repo/sub/folder` source, else the repository root; it must hold a SKILL.md. The name is `--name`, else the SKILL.md's `name`, else the folder's name. When `skills/<repo>` is already a submodule (a second skill from the same repository) it is reused; with `@ref` it is moved to that ref, which moves the other skills from it too. On a failure a submodule added by this run is taken out again.
+
+`skill remove` deletes the entry, and when no other entry uses the same `skills/<repo>` submodule it deinitialises and removes the submodule, including its `.git/modules` copy. It edits only single-line entries; one written as a multi-line table is reported as not found.
+
+```json
+{ "ok": true, "command": "skill add", "skill": { "name": "gwatch-cuda-pc-sampling", "folder": "skills/G-Watch/skills/gwatch-cuda-pc-sampling", "submodule": "skills/G-Watch", "url": "https://github.com/rollrook-ai/G-Watch.git", "ref": "v1.0", "commit": "c95acda44f954658891ae7b0454f72ac22739179" } }
+{ "ok": true, "command": "skill remove", "skill": { "name": "gwatch-cuda-pc-sampling", "folder": "skills/G-Watch/skills/gwatch-cuda-pc-sampling", "removed_submodule": "skills/G-Watch" } }
+```
+
+## check
+
+    cookbooks check [dir] [--json]
+
+Reads the cookbook.toml and checks what cookbooks owns: the entry exists, every skill folder holds a SKILL.md, and every dependency is installed in `<dir>/.cookbooks` or `~/.cookbooks` (a warning when not). Then it runs `runa-cc check --format json <dir>` with the `runa-cc` on PATH.
+
+| Exit | `status` | Means |
+|---|---|---|
+| 0 | `ok` | the manifest is sound and runa-cc refused nothing |
+| 1 | `refused` | a manifest error, or runa-cc refused the program |
+| 2 | `unavailable` | the manifest is sound, but no checker could compile it: runa-cc is not on PATH, or it does not read a cookbook directory yet |
+
+```json
+{
+  "ok": false,
+  "command": "check",
+  "status": "unavailable",
+  "dir": "/work/my-book",
+  "cookbook": { "name": "my-book", "version": "0.1.0", "entry": "main.runa" },
+  "manifest_problems": [],
+  "compiler": {
+    "status": "unavailable",
+    "checker": "/usr/local/bin/runa-cc",
+    "reason": "this runa-cc cannot check a cookbook directory yet (runa-cc: cannot read /work/my-book: Is a directory (os error 21))"
+  }
+}
+```
+
+With a verdict, `compiler` is `{"status": "ok" | "refused", "checker", "diagnostics": [{"code", "severity", "message", "file", "line", "column"}]}`.
