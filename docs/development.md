@@ -34,3 +34,12 @@ The tests use node:test and never touch the network, the user's git configuratio
 - `npx skills` is replaced by a `SkillsRunner` that records its calls, and runa-cc by a checker whose PATH holds nothing or a shell script.
 
 To try the real `npx skills` by hand, run the built CLI in a scratch directory with `HOME` pointed at a scratch home, so neither the project's nor the home's skills directories are the user's.
+
+## Releasing
+
+A release is published to npm by GitHub Actions (`.github/workflows/publish.yml`) through npm's trusted publishing: no token is stored anywhere, and npm takes the package only from this repository's workflow, attaching its provenance. To release:
+
+    npm version patch            # or minor, major: bumps package.json and tags v<version>
+    git push --follow-tags
+
+The workflow runs on the `v<version>` tag, checks the tag names the version in `package.json`, runs the tests, builds and publishes. npm knows the workflow as this package's trusted publisher: on npmjs.com, the package's Settings › Trusted Publisher names GitHub Actions, `rollrook-ai`, `cookbooks` and `publish.yml`.
