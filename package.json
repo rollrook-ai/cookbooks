@@ -21,6 +21,22 @@
     "prepack": "npm run build"
   },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rollrook-ai/cookbooks.git"
+  },
+  "homepage": "https://github.com/rollrook-ai/cookbooks#readme",
+  "bugs": {
+    "url": "https://github.com/rollrook-ai/cookbooks/issues"
+  },
+  "keywords": [
+    "runa",
+    "cookbooks",
+    "agents",
+    "skills",
+    "claude-code",
+    "codex"
+  ],
   "dependencies": {
     "smol-toml": "^1.4.2"
   },
