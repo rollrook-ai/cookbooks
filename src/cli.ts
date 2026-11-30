@@ -12,6 +12,7 @@ import { Scaffold } from "./scaffold.js";
 import { Scope, type ScopeKind } from "./scope.js";
 import { NpxSkillsRunner, SkillFolder, type SkillsRunner } from "./skills_runner.js";
 import { SourceParser } from "./source.js";
+import { Templates } from "./template.js";
 
 /** Somewhere text is written: a process stream, or a buffer in tests. */
 export interface TextSink {
@@ -53,6 +54,8 @@ interface CliFlags {
     name: string | undefined;
     folder: string | undefined;
     dir: string | undefined;
+    template: string | undefined;
+    description: string | undefined;
 }
 
 /** A command's answer: what `--json` prints, the lines a person reads, and the exit code. */
@@ -93,6 +96,9 @@ export class Cli {
         "",
         "Author:",
         "  init [dir]           Create a cookbook: cookbook.toml, main.runa, skills/, README.md",
+        "  init <dir> --template <template>",
+        "                       Create a cookbook from a template, in a new git repository",
+        "  templates            List the templates that come with cookbooks",
         "  skill add <source>   Add a skill as a submodule under skills/ and to [skills]",
         "  skill remove <name>  Remove a skill, and its submodule when nothing else uses it (alias: skill rm)",
         "  check [dir]          Check a cookbook's manifest and compile it with runa-cc",
@@ -114,6 +120,8 @@ export class Cli {
         "",
         "Init Options:",
         "  --name <name>        The cookbook's name (default: the directory's name)",
+        "  --template <t>       A built-in template's name, owner/repo, a git url or a directory",
+        "  --description <d>    What the cookbook is for, written to cookbook.toml",
         "",
         "Skill Options:",
         "  --path <folder>      The skill's folder inside its repository (default: the root)",
@@ -133,6 +141,7 @@ export class Cli {
         "  $ cookbooks update gwatch-cuda-auto-optimization",
         "  $ cookbooks rm gwatch-cuda-auto-optimization",
         "  $ cookbooks init my-cookbook",
+        "  $ cookbooks init my-cookbook --template bye-world --description \"Tidy a repository's issues.\"",
         "  $ cookbooks skill add rollrook-ai/G-Watch@v1.0 --path skills/gwatch-cuda-pc-sampling",
         "  $ cookbooks check",
         "",
@@ -229,7 +238,12 @@ export class Cli {
             case "info":
                 return this._info({ list_args, flags });
             case "init":
-                return this._init({ list_args, flags });
+                return flags.template === undefined
+                    ? this._init({ list_args, flags })
+                    : this._init_from_template({ list_args, flags, template: flags.template });
+            case "templates":
+                return Cli._templates();
+
             case "check":
                 return this._check({ list_args, flags });
             case "skill":
@@ -260,6 +274,8 @@ export class Cli {
                 name: { type: "string" },
                 path: { type: "string" },
                 dir: { type: "string" },
+                template: { type: "string" },
+                description: { type: "string" },
                 help: { type: "boolean", short: "h" },
                 version: { type: "boolean", short: "v" },
             },
@@ -278,6 +294,8 @@ export class Cli {
                 name: parsed.values.name,
                 folder: parsed.values.path,
                 dir: parsed.values.dir,
+                template: parsed.values.template,
+                description: parsed.values.description,
             },
             is_help: parsed.values.help === true,
             is_version: parsed.values.version === true,
@@ -521,7 +539,11 @@ export class Cli {
             throw new UsageError("init takes at most one directory");
         }
         const dir = path.resolve(this._options.cwd, options.list_args[0] ?? ".");
-        const outcome = Scaffold.init({ dir, name: options.flags.name });
+        const outcome = Scaffold.init({
+            dir,
+            name: options.flags.name,
+            description: options.flags.description,
+        });
         return Cli._text({
             list_lines: [
                 `Created cookbook ${outcome.name} in ${outcome.dir}`,
@@ -532,6 +554,60 @@ export class Cli {
                 name: outcome.name,
                 dir: outcome.dir,
                 files: outcome.list_files,
+            },
+        });
+    }
+
+    private async _init_from_template(options: {
+        list_args: string[];
+        flags: CliFlags;
+        template: string;
+    }): Promise<CommandResult> {
+        const dir_arg = Cli._exactly_one({ list_args: options.list_args, what: "init <dir> --template <template>" });
+        const outcome = await new Templates({ git: this._git, parser: this._parser }).init({
+            dir: path.resolve(this._options.cwd, dir_arg),
+            name: options.flags.name,
+            description: options.flags.description ?? "",
+            template: options.template,
+        });
+        return Cli._text({
+            list_lines: [
+                `Created cookbook ${outcome.name} in ${outcome.dir} from ${outcome.template_name ?? outcome.template_source ?? options.template}`,
+                ...outcome.list_files.map((file) => `  ${file}`),
+                ...outcome.list_submodules.map((submodule) => `  ${submodule.path} at ${Installer.short_commit(submodule.commit)}`),
+                `  Committed ${Installer.short_commit(outcome.commit)} on ${Templates.BRANCH_INITIAL}`,
+            ],
+            map_json: {
+                command: "init",
+                name: outcome.name,
+                dir: outcome.dir,
+                description: outcome.description,
+                files: outcome.list_files,
+                template: {
+                    name: outcome.template_name ?? null,
+                    source: outcome.template_source ?? null,
+                    commit: outcome.template_commit ?? null,
+                },
+                submodules: outcome.list_submodules,
+                branch: Templates.BRANCH_INITIAL,
+                commit: outcome.commit,
+            },
+        });
+    }
+
+    private static _templates(): CommandResult {
+        return Cli._text({
+            list_lines: Templates.LIST_BUILT_IN.map((template) => (
+                `  ${template.name}${template.source === undefined ? "" : `  (${template.source})`}\n      ${template.description}`
+            )),
+            map_json: {
+                command: "templates",
+                templates: Templates.LIST_BUILT_IN.map((template) => ({
+                    name: template.name,
+                    title: template.title,
+                    description: template.description,
+                    source: template.source ?? null,
+                })),
             },
         });
     }

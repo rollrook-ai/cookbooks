@@ -136,12 +136,52 @@ Looks in the project, then the global scope. `--json` gives the lock entry under
 
 ## init
 
-    cookbooks init [dir] [--name <name>] [--json]
+    cookbooks init [dir] [--name <name>] [--description <text>] [--json]
+    cookbooks init <dir> --template <template> [--name <name>] [--description <text>] [--json]
 
-Writes `cookbook.toml`, `main.runa` (a `task main` and `start main`), `skills/.gitkeep` and `README.md` into `dir` (default: the current directory), creating it. The name defaults to the directory's name, lowercased with other characters turned to `-`. A directory that already has a cookbook.toml is refused; other files already there are left alone. It does not run `git init`; `skill add` needs one.
+Without `--template`, writes `cookbook.toml`, `main.runa` (a `task main` and `start main`), `skills/.gitkeep` and `README.md` into `dir` (default: the current directory), creating it. The name defaults to the directory's name, lowercased with other characters turned to `-`. A directory that already has a cookbook.toml is refused; other files already there are left alone. It does not run `git init`; `skill add` needs one.
 
 ```json
 { "ok": true, "command": "init", "name": "my-book", "dir": "/work/my-book", "files": ["cookbook.toml", "main.runa", "skills/.gitkeep", "README.md"] }
+```
+
+With `--template`, makes the cookbook from another one, in a new git repository. The template is a built-in name (see `templates`), or a source as `add` reads one: `owner/repo[@ref]`, `owner/repo/sub/folder`, a git URL or a directory on this machine. A template is just a cookbook:
+
+- its files are copied: what git tracks or would track for a repository or a work tree (ignored files left out), everything but `.git` and `.cookbooks` for a plain directory;
+- `cookbook.toml` keeps everything but `[cookbook]`'s name, version and description, which become the new name, `0.1.0` and `--description` (empty when not given), and `README.md` is written afresh;
+- each git submodule it pins, a skill repository under `skills/`, is pinned in the new repository at the same commit, with the same url (a relative one made whole against the template's) and checked out;
+- the result is committed once on `main`, with no remote.
+
+`dir` must be absent or empty; anything in it is refused with `conflict`. A template with no `cookbook.toml` is refused with `manifest`, and a failed init leaves no directory behind.
+
+```json
+{
+  "ok": true,
+  "command": "init",
+  "name": "tidy-issues",
+  "dir": "/work/tidy-issues",
+  "description": "Triage a repository's open issues.",
+  "files": [".gitmodules", "README.md", "build.runa", "cookbook.toml", "main.runa", "research.runa", "verify.runa"],
+  "template": { "name": "bye-world", "source": "rollrook-ai/bye-world", "commit": "14d5f0b3ca371c58e01056682be5531f043cb913" },
+  "submodules": [{ "path": "skills/skills", "url": "https://github.com/anthropics/skills.git", "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba" }],
+  "branch": "main",
+  "commit": "923856de590411044ea841a61cb8474b82f36f5b"
+}
+```
+
+`template.name` is null for a template named by its source, `template.commit` null for one that is not a git repository.
+
+## templates
+
+    cookbooks templates [--json]
+
+The templates that come with cookbooks: `minimal`, what `init` writes, and `bye-world` ([rollrook-ai/bye-world](https://github.com/rollrook-ai/bye-world)), a whole cookbook using most of Runa with two skills pinned as a submodule.
+
+```json
+{ "ok": true, "command": "templates", "templates": [
+  { "name": "minimal", "title": "Minimal", "description": "One task, main, and an empty skills folder, ready for the first step.", "source": null },
+  { "name": "bye-world", "title": "bye-world", "description": "A whole cookbook to start from: …", "source": "rollrook-ai/bye-world" }
+] }
 ```
 
 ## skill add, skill remove

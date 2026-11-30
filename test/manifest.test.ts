@@ -69,3 +69,27 @@ test("a manifest without [skills] gains the table", () => {
     const added = Manifest.with_skill({ text, name: "s", folder: "skills/s" });
     assert.equal(added, "[cookbook]\nname = \"a\"\nversion = \"1.0.0\"\n\n[skills]\ns = { path = \"skills/s\" }\n");
 });
+
+test("giving a manifest a new identity rewrites name, version and description and keeps the rest", () => {
+    const renamed = Manifest.with_identity({ text: TEXT, name: "my-book", version: "0.1.0", description: "Mine." });
+    const manifest = Manifest.parse({ text: renamed, origin: "x" });
+    assert.equal(manifest.name, "my-book");
+    assert.equal(manifest.description, "Mine.");
+    assert.equal(manifest.map_skills.size, 1);
+    assert.ok(renamed.includes("colour = \"blue\""));
+    assert.ok(renamed.includes("# Skills pinned by submodule."));
+    const bare = "[cookbook]\nname = \"a\"\nversion = \"2.0.0\"\n\n[skills]\n";
+    assert.equal(
+        Manifest.with_identity({ text: bare, name: "b", version: "0.1.0", description: "" }),
+        "[cookbook]\nname = \"b\"\nversion = \"0.1.0\"\ndescription = \"\"\n\n[skills]\n",
+    );
+    const long = "[cookbook]\nname = \"a\"\nversion = \"1.0.0\"\ndescription = \"\"\"\nTwo\nlines.\n\"\"\"\nentry = \"main.runa\"\n";
+    assert.equal(
+        Manifest.with_identity({ text: long, name: "a", version: "1.0.0", description: "One." }),
+        "[cookbook]\nname = \"a\"\nversion = \"1.0.0\"\ndescription = \"One.\"\nentry = \"main.runa\"\n",
+    );
+    assert.throws(
+        () => Manifest.with_identity({ text: "[skills]\n", name: "a", version: "0.1.0", description: "" }),
+        ManifestError,
+    );
+});

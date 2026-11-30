@@ -21,6 +21,7 @@ TypeScript in strict mode, ESM, Node 18.17 or later, one runtime dependency (smo
 | `checker.ts` | the compile check, behind the `RunaChecker` interface |
 | `cookbook_skills.ts` | `skill add` and `skill remove` |
 | `scaffold.ts` | `init` |
+| `template.ts` | `init --template` and `templates`: the built-in templates, fetching a template and starting a repository from it |
 
 `RunaChecker` is the seam for the compiler: `RunaCcCliChecker` runs the `runa-cc` on PATH, and a checker that loads runa-cc's WebAssembly module and calls `runa_cc_check_cookbook` with the cookbook as JSON (runa-cc's docs/modules.md) can replace it without touching anything else. The same goes for `SkillsRunner`, which tests replace with a recorder.
 

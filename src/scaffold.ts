@@ -18,17 +18,19 @@ export class Scaffold {
     /** The version a new cookbook starts at. */
     static readonly VERSION_INITIAL = "0.1.0";
     private static readonly _SKILLS_KEEP = "skills/.gitkeep";
-    private static readonly _README = "README.md";
+    /** The README's file name at a cookbook's root. */
+    static readonly README_FILE = "README.md";
 
     /**
      * Scaffold a cookbook in a directory, creating it when needed.
      *
-     * @param options - the directory and the name, the directory's name made valid when undefined
+     * @param options - the directory, the name (the directory's name made valid when undefined) and what
+     *     the cookbook is for (empty when undefined)
      * @returns what was written
      * @throws ConflictError when the directory already holds a cookbook.toml
      * @throws UsageError when no valid name can be made
      */
-    static init(options: { dir: string; name: string | undefined }): ScaffoldOutcome {
+    static init(options: { dir: string; name: string | undefined; description?: string }): ScaffoldOutcome {
         const dir = path.resolve(options.dir);
         const name = options.name ?? Scaffold.name_from_dir(dir);
         if (!Manifest.is_valid_name(name)) {
@@ -40,10 +42,10 @@ export class Scaffold {
             throw new ConflictError(`${dir} already holds a ${Manifest.MANIFEST_FILE}`);
         }
         const map_files = new Map<string, string>([
-            [Manifest.MANIFEST_FILE, Scaffold._manifest(name)],
+            [Manifest.MANIFEST_FILE, Scaffold._manifest({ name, description: options.description ?? "" })],
             [Manifest.ENTRY_DEFAULT, Scaffold._entry()],
             [Scaffold._SKILLS_KEEP, ""],
-            [Scaffold._README, Scaffold._readme(name)],
+            [Scaffold.README_FILE, Scaffold.readme({ name, description: options.description ?? "" })],
         ]);
         const list_files: string[] = [];
         for (const [relative, content] of map_files) {
@@ -75,12 +77,34 @@ export class Scaffold {
             .replace(/^-+|-+$/g, "");
     }
 
-    private static _manifest(name: string): string {
+    /**
+     * The README a new cookbook starts with.
+     *
+     * @param options - the cookbook's name, and what it is for, its own paragraph unless empty
+     * @returns the README's text
+     */
+    static readme(options: { name: string; description: string }): string {
+        return [
+            `# ${options.name}`,
+            "",
+            ...(options.description === "" ? [] : [options.description, ""]),
+            "A Runa cookbook. Its program starts at `main.runa`; the skills it brings are listed under `[skills]` in `cookbook.toml`.",
+            "",
+            "## Usage",
+            "",
+            "    npx cookbooks add <owner>/<repo>",
+            "",
+            "To work on it, add a skill with `npx cookbooks skill add <owner>/<repo>` and check it with `npx cookbooks check`.",
+            "",
+        ].join("\n");
+    }
+
+    private static _manifest(options: { name: string; description: string }): string {
         return [
             "[cookbook]",
-            `name = ${JSON.stringify(name)}`,
+            `name = ${JSON.stringify(options.name)}`,
             `version = ${JSON.stringify(Scaffold.VERSION_INITIAL)}`,
-            "description = \"\"",
+            `description = ${JSON.stringify(options.description)}`,
             `entry = ${JSON.stringify(Manifest.ENTRY_DEFAULT)}`,
             "",
             "[dependencies]",
@@ -100,18 +124,4 @@ export class Scaffold {
         ].join("\n");
     }
 
-    private static _readme(name: string): string {
-        return [
-            `# ${name}`,
-            "",
-            "A Runa cookbook. Its program starts at `main.runa`; the skills it brings are listed under `[skills]` in `cookbook.toml`.",
-            "",
-            "## Usage",
-            "",
-            "    npx cookbooks add <owner>/<repo>",
-            "",
-            "To work on it, add a skill with `npx cookbooks skill add <owner>/<repo>` and check it with `npx cookbooks check`.",
-            "",
-        ].join("\n");
-    }
 }

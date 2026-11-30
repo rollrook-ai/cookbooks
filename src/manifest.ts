@@ -37,6 +37,8 @@ export class Manifest {
     private static readonly _PATTERN_BARE_KEY = /^[A-Za-z0-9_-]+$/;
     private static readonly _PATTERN_TABLE_HEADER = /^\s*\[/;
     private static readonly _PATTERN_SKILLS_HEADER = /^\s*\[skills\]\s*(#.*)?$/;
+    private static readonly _PATTERN_COOKBOOK_HEADER = /^\s*\[cookbook\]\s*(#.*)?$/;
+    private static readonly _LIST_MULTILINE_DELIMITERS = ["\"\"\"", "'''"];
     private static readonly _SET_COOKBOOK_KEYS = new Set(["name", "version", "description", "entry"]);
     private static readonly _SET_TOP_KEYS = new Set(["cookbook", "dependencies", "skills"]);
 
@@ -145,6 +147,51 @@ export class Manifest {
             insert_index -= 1;
         }
         list_lines.splice(insert_index, 0, line);
+        return list_lines.join("\n");
+    }
+
+    /**
+     * Give a manifest's text another cookbook's identity: its `[cookbook]` name, version and description
+     * replaced, or added when missing, and everything else kept as written.
+     *
+     * @param options - the manifest text, and the name, version and description to write
+     * @returns the new text
+     * @throws ManifestError when the text has no `[cookbook]` table
+     */
+    static with_identity(options: { text: string; name: string; version: string; description: string }): string {
+        const list_lines = options.text.split("\n");
+        const header_index = list_lines.findIndex((text_line) => Manifest._PATTERN_COOKBOOK_HEADER.test(text_line));
+        if (header_index < 0) {
+            throw new ManifestError(`no [cookbook] table in ${Manifest.MANIFEST_FILE}`);
+        }
+        const map_values = new Map<string, string>([
+            ["name", options.name],
+            ["version", options.version],
+            ["description", options.description],
+        ]);
+        for (const [key, value] of map_values) {
+            const end_index = Manifest._section_end({ list_lines, header_index });
+            const line = `${key} = ${JSON.stringify(value)}`;
+            const entry_index = Manifest._entry_index({ list_lines, header_index, end_index, name: key });
+            if (entry_index < 0) {
+                let insert_index = end_index;
+                while (insert_index > header_index + 1 && (list_lines[insert_index - 1] ?? "").trim() === "") {
+                    insert_index -= 1;
+                }
+                list_lines.splice(insert_index, 0, line);
+                continue;
+            }
+            const value_text = (list_lines[entry_index] ?? "").slice((list_lines[entry_index] ?? "").indexOf("=") + 1).trim();
+            const delimiter = Manifest._LIST_MULTILINE_DELIMITERS.find((candidate) => value_text.startsWith(candidate));
+            let last_index = entry_index;
+            if (delimiter !== undefined && !value_text.slice(delimiter.length).includes(delimiter)) {
+                while (last_index + 1 < end_index && !(list_lines[last_index + 1] ?? "").includes(delimiter)) {
+                    last_index += 1;
+                }
+                last_index = Math.min(last_index + 1, end_index - 1);
+            }
+            list_lines.splice(entry_index, last_index - entry_index + 1, line);
+        }
         return list_lines.join("\n");
     }
 
