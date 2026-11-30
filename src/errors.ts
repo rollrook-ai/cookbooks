@@ -83,3 +83,26 @@ export class ConflictError extends CookbooksError {
         super(message, { code: "conflict" });
     }
 }
+
+/** No GitHub sign-in was found, or GitHub refused the one found. */
+export class AuthError extends CookbooksError {
+    /** @param message - what was tried and how to sign in */
+    constructor(message: string) {
+        super(message, { code: "auth" });
+    }
+}
+
+/** The GitHub API refused a request or answered something unusable. */
+export class GitHubError extends CookbooksError {
+    /** The HTTP status GitHub answered, undefined when it could not be reached. */
+    readonly status: number | undefined;
+
+    /**
+     * @param message - the request and GitHub's own words
+     * @param options - the HTTP status and, when wrapping, the cause
+     */
+    constructor(message: string, options: { status: number | undefined; cause?: unknown }) {
+        super(message, { code: "github", cause: options.cause });
+        this.status = options.status;
+    }
+}

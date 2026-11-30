@@ -22,11 +22,11 @@ export class Git {
     /**
      * Run one git command.
      *
-     * @param options - the directory and the arguments after `git`
+     * @param options - the directory, the arguments after `git`, and variables added to git's environment
      * @returns git's standard output, trimmed
      * @throws GitError when git exits non-zero
      */
-    async run(options: { cwd: string; list_args: readonly string[] }): Promise<string> {
+    async run(options: { cwd: string; list_args: readonly string[]; map_env?: NodeJS.ProcessEnv }): Promise<string> {
         return (await this._run_untrimmed(options)).trim();
     }
 
@@ -170,12 +170,16 @@ export class Git {
         }
     }
 
-    private async _run_untrimmed(options: { cwd: string; list_args: readonly string[] }): Promise<string> {
+    private async _run_untrimmed(options: {
+        cwd: string;
+        list_args: readonly string[];
+        map_env?: NodeJS.ProcessEnv;
+    }): Promise<string> {
         const result = await ProcessRunner.run({
             command: "git",
             list_args: options.list_args,
             cwd: options.cwd,
-            env: this._env,
+            env: options.map_env === undefined ? this._env : { ...this._env, ...options.map_env },
         });
         if (result.exit_code !== 0) {
             const detail = result.stderr.trim() || result.stdout.trim();

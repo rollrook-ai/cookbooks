@@ -5,6 +5,7 @@ import { type CheckResult, type RunaChecker, RunaCcCliChecker } from "./checker.
 import { CookbookSkills } from "./cookbook_skills.js";
 import { CookbooksError, ManifestError, NotFoundError, UsageError } from "./errors.js";
 import { Git } from "./git.js";
+import { type GitHubAuth, GitHubAuthFinder, GitHubClient, Publisher } from "./github.js";
 import { type InstallOutcome, Installer } from "./installer.js";
 import { type LockEntry, LockFile } from "./lock.js";
 import { type CookbookManifest, Manifest } from "./manifest.js";
@@ -56,6 +57,9 @@ interface CliFlags {
     dir: string | undefined;
     template: string | undefined;
     description: string | undefined;
+    owner: string | undefined;
+    repo: string | undefined;
+    is_private: boolean;
 }
 
 /** A command's answer: what `--json` prints, the lines a person reads, and the exit code. */
@@ -77,6 +81,8 @@ export class Cli {
     static readonly EXIT_CHECKER_UNAVAILABLE = 2;
     /** The environment variable that points `owner/repo` sources at another GitHub, for mirrors and tests. */
     static readonly ENV_GITHUB_BASE = "COOKBOOKS_GITHUB_BASE";
+    /** The environment variable that points publishing at another GitHub API, for tests and GitHub Enterprise. */
+    static readonly ENV_GITHUB_API = "COOKBOOKS_GITHUB_API";
 
     private static readonly _HELP = [
         "Usage: cookbooks <command> [options]",
@@ -99,6 +105,8 @@ export class Cli {
         "  init <dir> --template <template>",
         "                       Create a cookbook from a template, in a new git repository",
         "  templates            List the templates that come with cookbooks",
+        "  owners               List the GitHub user and organizations a cookbook can be published under",
+        "  publish [dir]        Make the cookbook's GitHub repository if needed, point origin at it and push",
         "  skill add <source>   Add a skill as a submodule under skills/ and to [skills]",
         "  skill remove <name>  Remove a skill, and its submodule when nothing else uses it (alias: skill rm)",
         "  check [dir]          Check a cookbook's manifest and compile it with runa-cc",
@@ -123,6 +131,12 @@ export class Cli {
         "  --template <t>       A built-in template's name, owner/repo, a git url or a directory",
         "  --description <d>    What the cookbook is for, written to cookbook.toml",
         "",
+        "Publish Options:",
+        "  --owner <login>      The user or organization to publish under (default: the signed-in user)",
+        "  --repo <name>        The repository's name (default: the cookbook's name)",
+        "  --private            Make a new repository private",
+        "  --force              Point an origin that names another repository at this one",
+        "",
         "Skill Options:",
         "  --path <folder>      The skill's folder inside its repository (default: the root)",
         "  --name <name>        The skill's name under [skills] (default: its SKILL.md name)",
@@ -142,6 +156,7 @@ export class Cli {
         "  $ cookbooks rm gwatch-cuda-auto-optimization",
         "  $ cookbooks init my-cookbook",
         "  $ cookbooks init my-cookbook --template bye-world --description \"Tidy a repository's issues.\"",
+        "  $ cookbooks publish my-cookbook --owner rollrook-ai --private",
         "  $ cookbooks skill add rollrook-ai/G-Watch@v1.0 --path skills/gwatch-cuda-pc-sampling",
         "  $ cookbooks check",
         "",
@@ -243,7 +258,10 @@ export class Cli {
                     : this._init_from_template({ list_args, flags, template: flags.template });
             case "templates":
                 return Cli._templates();
-
+            case "owners":
+                return this._owners();
+            case "publish":
+                return this._publish({ list_args, flags });
             case "check":
                 return this._check({ list_args, flags });
             case "skill":
@@ -276,6 +294,9 @@ export class Cli {
                 dir: { type: "string" },
                 template: { type: "string" },
                 description: { type: "string" },
+                owner: { type: "string" },
+                repo: { type: "string" },
+                private: { type: "boolean" },
                 help: { type: "boolean", short: "h" },
                 version: { type: "boolean", short: "v" },
             },
@@ -296,6 +317,9 @@ export class Cli {
                 dir: parsed.values.dir,
                 template: parsed.values.template,
                 description: parsed.values.description,
+                owner: parsed.values.owner,
+                repo: parsed.values.repo,
+                is_private: parsed.values.private === true,
             },
             is_help: parsed.values.help === true,
             is_version: parsed.values.version === true,
@@ -608,6 +632,80 @@ export class Cli {
                     description: template.description,
                     source: template.source ?? null,
                 })),
+            },
+        });
+    }
+
+    private async _github(): Promise<{ auth: GitHubAuth; client: GitHubClient }> {
+        const auth = await new GitHubAuthFinder({ env: this._options.env, home: this._options.home }).find();
+        return {
+            auth,
+            client: new GitHubClient({ auth, api_base: this._options.env[Cli.ENV_GITHUB_API] }),
+        };
+    }
+
+    private async _owners(): Promise<CommandResult> {
+        const github = await this._github();
+        const list_owners = await github.client.owners();
+        const login = list_owners[0]?.login ?? "";
+        return Cli._text({
+            list_lines: [
+                `Signed in to GitHub as ${login}, through ${GitHubClient.source_text(github.auth.source)}`,
+                ...list_owners.map((owner) => (
+                    `  ${owner.login}  ${owner.kind === "user" ? "you" : "organization"}${owner.name === undefined ? "" : `  ${owner.name}`}`
+                )),
+            ],
+            map_json: {
+                command: "owners",
+                auth: { source: github.auth.source, login },
+                owners: list_owners.map((owner) => ({
+                    login: owner.login,
+                    kind: owner.kind,
+                    name: owner.name ?? null,
+                    avatar_url: owner.avatar_url ?? null,
+                })),
+            },
+        });
+    }
+
+    private async _publish(options: { list_args: string[]; flags: CliFlags }): Promise<CommandResult> {
+        if (options.list_args.length > 1) {
+            throw new UsageError("publish takes at most one directory");
+        }
+        const dir = path.resolve(this._options.cwd, options.list_args[0] ?? ".");
+        Manifest.read(dir);
+        const github = await this._github();
+        const outcome = await new Publisher({ git: this._git, client: github.client, auth: github.auth }).publish({
+            dir,
+            owner: options.flags.owner,
+            name: options.flags.repo,
+            is_private: options.flags.is_private,
+            is_forced: options.flags.is_forced,
+        });
+        const visibility = outcome.repository.is_private ? " (private)" : "";
+        return Cli._text({
+            list_lines: [
+                `${outcome.is_created ? "Created" : "Pushed to"} ${outcome.repository.full_name}${visibility}: ${outcome.repository.html_url}`,
+                `  Pushed ${outcome.branch} at ${Installer.short_commit(outcome.commit)}${outcome.is_origin_set ? "; origin points there" : ""}`,
+                ...(outcome.is_dirty ? ["  warning: uncommitted changes were not pushed"] : []),
+            ],
+            map_json: {
+                command: "publish",
+                dir,
+                auth: { source: github.auth.source, login: outcome.login },
+                repository: {
+                    owner: outcome.repository.owner,
+                    name: outcome.repository.name,
+                    full_name: outcome.repository.full_name,
+                    html_url: outcome.repository.html_url,
+                    clone_url: outcome.repository.clone_url,
+                    private: outcome.repository.is_private,
+                    created: outcome.is_created,
+                },
+                origin_set: outcome.is_origin_set,
+                branch: outcome.branch,
+                commit: outcome.commit,
+                dirty: outcome.is_dirty,
             },
         });
     }

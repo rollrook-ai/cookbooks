@@ -6,7 +6,7 @@ Every command takes `--json`: it then prints one JSON object on standard output 
 { "ok": false, "command": "add", "error": { "code": "usage", "message": "usage: cookbooks add <source>" } }
 ```
 
-with exit code 1. The codes are `usage`, `source`, `manifest`, `git`, `skills`, `lock`, `not_found`, `conflict` and `process`.
+with exit code 1. The codes are `usage`, `source`, `manifest`, `git`, `skills`, `lock`, `not_found`, `conflict`, `process`, `auth` (no GitHub sign-in, or one GitHub refused) and `github` (any other refusal from GitHub's API).
 
 ## add
 
@@ -150,7 +150,7 @@ With `--template`, makes the cookbook from another one, in a new git repository.
 - its files are copied: what git tracks or would track for a repository or a work tree (ignored files left out), everything but `.git` and `.cookbooks` for a plain directory;
 - `cookbook.toml` keeps everything but `[cookbook]`'s name, version and description, which become the new name, `0.1.0` and `--description` (empty when not given), and `README.md` is written afresh;
 - each git submodule it pins, a skill repository under `skills/`, is pinned in the new repository at the same commit, with the same url (a relative one made whole against the template's) and checked out;
-- the result is committed once on `main`, with no remote.
+- the result is committed once on `main`, with no remote, ready for `publish`.
 
 `dir` must be absent or empty; anything in it is refused with `conflict`. A template with no `cookbook.toml` is refused with `manifest`, and a failed init leaves no directory behind.
 
@@ -183,6 +183,68 @@ The templates that come with cookbooks: `minimal`, what `init` writes, and `bye-
   { "name": "bye-world", "title": "bye-world", "description": "A whole cookbook to start from: …", "source": "rollrook-ai/bye-world" }
 ] }
 ```
+
+## owners
+
+    cookbooks owners [--json]
+
+Who a cookbook can be published under: the signed-in GitHub user first, then the organizations the token can see, by login (a token that may not read organizations gives the user alone). See [GitHub sign-in](#github-sign-in) for where the token comes from.
+
+```json
+{
+  "ok": true,
+  "command": "owners",
+  "auth": { "source": "roost", "login": "alice" },
+  "owners": [
+    { "login": "alice", "kind": "user", "name": "Alice", "avatar_url": "https://avatars.githubusercontent.com/u/1" },
+    { "login": "rollrook-ai", "kind": "org", "name": null, "avatar_url": "https://avatars.githubusercontent.com/u/2" }
+  ]
+}
+```
+
+## publish
+
+    cookbooks publish [dir] [--owner <login>] [--repo <name>] [--private] [--force] [--json]
+
+Publishes the cookbook in `dir` (default: the current directory), a git repository with a commit on a branch, to GitHub:
+
+1. finds `<owner>/<repo>`, the owner the signed-in user unless `--owner` names one of their organizations, the repository's name the cookbook's unless `--repo` says otherwise; when it does not exist, makes it empty, with the cookbook's description, public unless `--private`;
+2. adds `origin` pointing at it, or leaves an origin that already names it (over https or ssh); an origin naming another repository is refused with `conflict` unless `--force`, which points it here;
+3. pushes the branch checked out and sets it to track origin. Uncommitted changes stay behind, and `dirty` says so.
+
+```json
+{
+  "ok": true,
+  "command": "publish",
+  "dir": "/work/tidy-issues",
+  "auth": { "source": "roost", "login": "alice" },
+  "repository": {
+    "owner": "rollrook-ai",
+    "name": "tidy-issues",
+    "full_name": "rollrook-ai/tidy-issues",
+    "html_url": "https://github.com/rollrook-ai/tidy-issues",
+    "clone_url": "https://github.com/rollrook-ai/tidy-issues.git",
+    "private": true,
+    "created": true
+  },
+  "origin_set": true,
+  "branch": "main",
+  "commit": "923856de590411044ea841a61cb8474b82f36f5b",
+  "dirty": false
+}
+```
+
+### GitHub sign-in
+
+`owners` and `publish` act with the first GitHub token they find:
+
+| `auth.source` | From |
+|---|---|
+| `env` | `COOKBOOKS_GITHUB_TOKEN`, else `GH_TOKEN`, else `GITHUB_TOKEN` (RollRook passes the token the user gave roost this way) |
+| `roost` | the roost this machine's rook is connected to (`$XDG_CONFIG_HOME/rook/connect.json`, `~/.config` by default): the token registered there for github.com, which roost hands only to a token allowed it, as the user's own rather than a machine's |
+| `gh` | `gh auth token`, when the GitHub CLI is installed and signed in |
+
+With none, both fail with `auth` and say how to sign in; a token GitHub refuses fails with `auth` too. The token is never printed: the API gets it in a header, and git gets it from its environment through a credential helper set on its command line, so it shows in no process listing either. It needs the right to make repositories (a classic token's `repo` scope, or a fine-grained token's Administration and Contents write) and, to list organizations, `read:org`. `COOKBOOKS_GITHUB_API` points both commands at another API, for GitHub Enterprise or a test's own.
 
 ## skill add, skill remove
 

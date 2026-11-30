@@ -22,6 +22,7 @@ TypeScript in strict mode, ESM, Node 18.17 or later, one runtime dependency (smo
 | `cookbook_skills.ts` | `skill add` and `skill remove` |
 | `scaffold.ts` | `init` |
 | `template.ts` | `init --template` and `templates`: the built-in templates, fetching a template and starting a repository from it |
+| `github.ts` | `owners` and `publish`: finding the GitHub token, the REST API, making the repository, origin and the push |
 
 `RunaChecker` is the seam for the compiler: `RunaCcCliChecker` runs the `runa-cc` on PATH, and a checker that loads runa-cc's WebAssembly module and calls `runa_cc_check_cookbook` with the cookbook as JSON (runa-cc's docs/modules.md) can replace it without touching anything else. The same goes for `SkillsRunner`, which tests replace with a recorder.
 
@@ -32,7 +33,8 @@ The tests use node:test and never touch the network, the user's git configuratio
 - `GIT_CONFIG_GLOBAL` points at an empty file and `GIT_CONFIG_NOSYSTEM=1`, so no user or system configuration is read;
 - `protocol.file.allow=always` and `init.defaultBranch=main` are set through `GIT_CONFIG_COUNT`, so submodules can clone from `file://` URLs;
 - `COOKBOOKS_GITHUB_BASE=file://<sandbox>/repos` turns `owner/repo` into a bare repository in the sandbox;
-- `npx skills` is replaced by a `SkillsRunner` that records its calls, and runa-cc by a checker whose PATH holds nothing or a shell script.
+- `npx skills` is replaced by a `SkillsRunner` that records its calls, and runa-cc by a checker whose PATH holds nothing or a shell script;
+- GitHub and roost are one HTTP server of the test's own on 127.0.0.1 (`test/publish.test.ts`), `COOKBOOKS_GITHUB_API` pointing at it: it makes each repository asked for as a bare repository in the sandbox and answers its `file://` path as `clone_url`, so `publish` pushes there. PATH is `/usr/bin:/bin` there, so the user's own GitHub CLI, and its token, is never reached; a fake `gh` is put on it where a test wants one.
 
 To try the real `npx skills` by hand, run the built CLI in a scratch directory with `HOME` pointed at a scratch home, so neither the project's nor the home's skills directories are the user's.
 
