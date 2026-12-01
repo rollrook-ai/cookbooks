@@ -220,6 +220,32 @@ test("add --link links a local directory; update re-syncs its skills; remove tak
     assert.deepEqual(fixture.read_lock(fixture.project_lock).cookbooks, {});
 });
 
+test("a cookbook made in its own install directory is registered where it is, updated in place and never deleted", async () => {
+    const installed = path.join(fixture.project, ".cookbooks", "mine");
+    fixture.write_files(installed, {
+        "cookbook.toml": manifest_text({ name: "mine", skills: ["s = { path = \"skills/s\" }"] }),
+        "main.runa": MAIN_RUNA,
+        "skills/s/SKILL.md": skill_text("mine-s"),
+    });
+
+    const result = await fixture.run(["add", installed, "--json"]);
+    assert.equal(result.exit_code, 0, result.stderr);
+    assert.equal((result.json["cookbook"] as Record<string, unknown>)["install"], "authored");
+    assert.ok(fs.lstatSync(installed).isDirectory());
+    assert.ok(!fs.lstatSync(installed).isSymbolicLink());
+    assert.equal(fixture.read_lock(fixture.project_lock).cookbooks["mine"]?.["install"], "authored");
+
+    fs.appendFileSync(path.join(installed, "main.runa"), "\n# mine\n");
+    const updated = await fixture.run(["update", "mine", "--json"]);
+    assert.equal(updated.exit_code, 0, updated.stderr);
+    assert.ok(fs.readFileSync(path.join(installed, "main.runa"), "utf8").endsWith("# mine\n"));
+
+    const removed = await fixture.run(["rm", "mine", "--json"]);
+    assert.equal(removed.exit_code, 0, removed.stderr);
+    assert.ok(fs.existsSync(path.join(installed, "main.runa")));
+    assert.deepEqual(fixture.read_lock(fixture.project_lock).cookbooks, {});
+});
+
 test("add --link refuses a source that is not on this machine", async () => {
     const book = make_book("remote");
     const result = await fixture.run(["add", book.url, "--link", "--json"]);

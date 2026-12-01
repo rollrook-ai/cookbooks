@@ -142,7 +142,7 @@ export class Installer {
                     spec: entry.source,
                     location: entry.url,
                     subpath: entry.subpath,
-                    ref: entry.install === "link" ? undefined : options.ref ?? entry.ref,
+                    ref: entry.install === "link" || entry.install === "authored" ? undefined : options.ref ?? entry.ref,
                 },
                 install: entry.install,
                 dependency_of: undefined,
@@ -187,12 +187,16 @@ export class Installer {
         const list_removed = this._collect_removals([options.name]);
         if (!options.is_forced) {
             for (const removed of list_removed) {
-                await this._require_disposable({ name: removed.name, dir: removed.path });
+                if (removed.install !== "authored") {
+                    await this._require_disposable({ name: removed.name, dir: removed.path });
+                }
             }
         }
         const list_skills_removed = await this._remove_skills_of(list_removed);
         for (const removed of list_removed) {
-            Installer._delete_install(removed.path);
+            if (removed.install !== "authored") {
+                Installer._delete_install(removed.path);
+            }
             this._lock.map_entries.delete(removed.name);
         }
         list_removed.forEach((removed) => this._forget_dependent(removed.name));
@@ -250,6 +254,7 @@ export class Installer {
                 options.is_update
                 && existing !== undefined
                 && options.install !== "link"
+                && existing.install !== "authored"
                 && existing.install === options.install
                 && fetched.commit !== undefined
                 && fetched.commit === existing.commit
@@ -269,7 +274,8 @@ export class Installer {
                 return;
             }
             const target = in_place?.path ?? this._scope.install_dir(name);
-            if (in_place === undefined) {
+            const install = Installer._is_authored_at({ source: options.source, target }) ? "authored" : options.install;
+            if (in_place === undefined && install !== "authored") {
                 await this._place({
                     from: fetched.dir,
                     to: target,
@@ -289,7 +295,7 @@ export class Installer {
                 description: fetched.manifest.description,
                 source: options.source.spec,
                 source_type: options.source.type,
-                install: options.install,
+                install,
                 url: options.source.location,
                 subpath: options.source.subpath,
                 ref: options.source.ref,
@@ -422,7 +428,9 @@ export class Installer {
                 : [];
             if (!step.is_forced) {
                 for (const removed of list_removed) {
-                    await this._require_disposable({ name: removed.name, dir: removed.path });
+                    if (removed.install !== "authored") {
+                        await this._require_disposable({ name: removed.name, dir: removed.path });
+                    }
                 }
             }
             dropped.list_required_by = list_remaining;
@@ -431,6 +439,9 @@ export class Installer {
             }
             await this._remove_skills_of(list_removed);
             for (const removed of list_removed) {
+                if (removed.install === "authored") {
+                    continue;
+                }
                 Installer._delete_install(removed.path);
                 this._lock.map_entries.delete(removed.name);
                 this._on_progress(`Removed ${removed.name}, which ${step.parent.name} no longer needs`);
@@ -679,6 +690,18 @@ export class Installer {
         }
     }
 
+    /** Whether a local cookbook already sits in its own install directory, made there by the user. */
+    private static _is_authored_at(options: { source: Source; target: string }): boolean {
+        if (options.source.type !== "local") {
+            return false;
+        }
+        const target_stats = fs.lstatSync(options.target, { throwIfNoEntry: false });
+        if (target_stats === undefined || target_stats.isSymbolicLink()) {
+            return false;
+        }
+        return fs.realpathSync(path.resolve(options.source.location)) === fs.realpathSync(path.resolve(options.target));
+    }
+
     /** Delete an install directory, or only the link when it is one. */
     private static _delete_install(dir: string): void {
         const stats = fs.lstatSync(dir, { throwIfNoEntry: false });
@@ -716,10 +739,12 @@ export class Installer {
      * Whether a repository install's tracked files differ from its HEAD.
      *
      * @param options - the lock entry and the git client
-     * @returns true or false for a repository install, undefined for a copy, a link, or a directory gone
+     * @returns true or false for a repository or authored install, undefined for a copy, a link, or a
+     *     directory gone
      */
     static async is_dirty(options: { entry: LockEntry; git: Git }): Promise<boolean | undefined> {
-        if (options.entry.install !== "repository" || !Installer._is_repository_dir(options.entry.path)) {
+        const is_git_install = options.entry.install === "repository" || options.entry.install === "authored";
+        if (!is_git_install || !Installer._is_repository_dir(options.entry.path)) {
             return undefined;
         }
         return (await options.git.changed_files(options.entry.path)).length > 0;

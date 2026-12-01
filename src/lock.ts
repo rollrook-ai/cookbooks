@@ -6,9 +6,10 @@ import type { SourceType } from "./source.js";
 
 /**
  * How a cookbook sits in its install directory: the git repository itself, a copy of its folder
- * without git, or a symbolic link to a directory on this machine.
+ * without git, a symbolic link to a directory on this machine, or a cookbook the user writes that was
+ * made right there, which is registered where it is and never replaced, moved or deleted.
  */
-export type InstallKind = "repository" | "copy" | "link";
+export type InstallKind = "repository" | "copy" | "link" | "authored";
 
 /** A skill a cookbook installed, as the lock records it. */
 export interface LockedSkill {
@@ -202,7 +203,7 @@ export class LockFile {
         if (
             (source_type !== "github" && source_type !== "git" && source_type !== "local")
             || (scope !== "project" && scope !== "global")
-            || (install !== "repository" && install !== "copy" && install !== "link")
+            || (install !== "repository" && install !== "copy" && install !== "link" && install !== "authored")
         ) {
             throw new LockFormatError(options.file);
         }
