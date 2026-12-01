@@ -253,4 +253,4 @@ export function skill_text(name: string): string {
 }
 
 /** A main.runa that checks clean. */
-export const MAIN_RUNA = "task main\n  do \"Work.\"\n\nstart main\n";
+export const MAIN_RUNA = "from runa import Do, Start\n\n\ndef main() -> None:\n    Do(\"Work.\")\n\n\nStart(main)\n";

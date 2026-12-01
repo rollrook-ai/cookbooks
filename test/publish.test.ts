@@ -179,7 +179,7 @@ test("publish makes the repository under an organization, points origin at it an
     assert.equal(fixture.git(dir, "remote", "get-url", "origin"), `file://${github.bare_path("acme/tidy")}`);
     assert.equal(fixture.git(dir, "rev-parse", "--abbrev-ref", "main@{upstream}"), "origin/main");
 
-    fixture.write_files(dir, { "main.runa": "task main\n  do \"More.\"\n\nstart main\n" });
+    fixture.write_files(dir, { "main.runa": "from runa import Do, Start\n\n\ndef main() -> None:\n    Do(\"More.\")\n\n\nStart(main)\n" });
     fixture.git(dir, "commit", "--quiet", "--all", "--message", "more");
     fixture.write_files(dir, { "README.md": "changed\n" });
     const again = await fixture.run(["publish", dir, "--owner", "acme", "--json"]);
