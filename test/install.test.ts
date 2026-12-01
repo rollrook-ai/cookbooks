@@ -364,7 +364,7 @@ test("add installs the skill folders runa-cc's outline lists for the cookbook", 
     });
     const outline = JSON.stringify({
         format: "runa-cc-outline",
-        version: 2,
+        version: 4,
         ok: true,
         diagnostics: [],
         files: {},
@@ -407,9 +407,12 @@ test("without runa-cc a cookbook installs with no skills and a warning; update i
     assert.deepEqual(fixture.skills_runner.list_calls, []);
     assert.deepEqual(fixture.read_lock(fixture.project_lock).cookbooks["blind"]?.["skills"], []);
 
-    const old = fake_runa_cc("echo '{\"format\":\"runa-cc-outline\",\"version\":1}'");
+    const old = fake_runa_cc("echo '{\"format\":\"runa-cc-outline\",\"version\":2,\"skills\":[{\"path\":\"skills/s\",\"name\":\"blind-s\"}]}'");
     const human = await fixture.run(["update", "blind"], { checker: new RunaCcCliChecker({ PATH: old }) });
-    assert.match(human.stdout, /warning: blind's skills were not installed: this runa-cc does not list a cookbook's skills/);
+    assert.match(
+        human.stdout,
+        /warning: blind's skills were not installed: this runa-cc writes outline version 2, and cookbooks reads version 4/,
+    );
     assert.deepEqual(fixture.skills_runner.list_calls, []);
 
     const updated = await fixture.run(["update", "blind", "--json"]);

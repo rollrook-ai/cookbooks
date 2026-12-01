@@ -1,6 +1,6 @@
 # How installs work
 
-A cookbook is a directory with a `cookbook.toml` at its root; the contract is runa-cc's [docs/modules.md](https://github.com/rollrook-ai/runa-cc/blob/main/docs/modules.md). cookbooks reads `[cookbook]` (name, version, description, entry) and `[dependencies]`, and warns about keys it does not know. A `[skills]` table is refused: a cookbook's skills are the folders its modules reference, not a list in the manifest.
+A cookbook is a directory with a `cookbook.toml` at its root; the contract is runa-cc's [docs/modules.md](https://github.com/rollrook-ai/runa-cc/blob/main/docs/modules.md). cookbooks reads `[cookbook]` (name, version, description, entry) and `[dependencies]`, and warns about keys it does not know. A `[skills]` table is refused: a cookbook's skills are the folders its modules declare with `Skill("./path")`, not a list in the manifest.
 
 ## Scopes
 
@@ -53,7 +53,7 @@ The dependency's `cookbook.name` must equal its key, since that key is the direc
 
 ## Skills
 
-A cookbook's skills are the skill folders its own modules reference, as `runa-cc outline <dir>` lists them under `skills` (each once, in the order first referenced; a dependency's skills are that dependency's own). Where a skill comes from and at which commit is git's: usually a submodule under `skills/`, pinned by `.gitmodules` and the cookbook's tree. cookbooks runs the `runa-cc` on PATH for every cookbook it installs or updates, dependencies included. Each folder must hold a SKILL.md, else the install is refused (is its submodule checked out?). It is installed from the cookbook's directory under `.cookbooks` with
+A cookbook's skills are the skill folders its own modules declare, each as a global `name = Skill("./path")`, as `runa-cc outline <dir>` lists them in the top-level `skills` of its outline version 4 (each once, in the order first declared; a dependency's skills are that dependency's own). Where a skill comes from and at which commit is git's: usually a submodule under `skills/`, pinned by `.gitmodules` and the cookbook's tree. cookbooks runs the `runa-cc` on PATH for every cookbook it installs or updates, dependencies included. Each folder must hold a SKILL.md, else the install is refused (is its submodule checked out?). It is installed from the cookbook's directory under `.cookbooks` with
 
     npx -y skills add <absolute folder> --agent claude-code --agent codex --yes [--global]
 
@@ -61,7 +61,7 @@ A cookbook's skills are the skill folders its own modules reference, as `runa-cc
 
 For a git source (`repository`, or a `copy` from git) the lock records, per skill, `commit` (the commit of the repository holding the folder: the submodule's pin when the folder is in a submodule) and `tree` (the folder's tree hash at that commit). `update` reinstalls a skill only when its `tree` changed, so moving a submodule to a commit that leaves the folder untouched installs nothing. Skills of local sources, linked ones included, have neither and are reinstalled on every update, so edits to a linked skill reach the agents with `cookbooks update <name>`.
 
-When runa-cc is not on PATH, or is one that does not list a cookbook's skills, the cookbook is still installed or updated, but its skills are left as they were (none on a first install), and a `warning:` line says why. Run `cookbooks update <name>` once runa-cc is there to install them.
+When runa-cc is not on PATH, or writes an outline version other than 4, the cookbook is still installed or updated, but its skills are left as they were (none on a first install), and a `warning:` line says why. Run `cookbooks update <name>` once runa-cc is there to install them.
 
 Removal goes through `npx -y skills remove <names…> --yes [--global]`, which unlinks the skill from every agent. A skill is removed only when no other cookbook left in the scope brings one of the same name.
 

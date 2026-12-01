@@ -23,7 +23,7 @@ export type CheckResult =
     | { status: "ok" | "refused"; checker: string; list_diagnostics: CheckDiagnostic[] }
     | { status: "unavailable"; checker: string; reason: string };
 
-/** A skill folder a cookbook's own modules reference. */
+/** A skill folder a cookbook's own modules declare. */
 export interface CookbookSkill {
     /** The folder, from the cookbook root. */
     folder: string;
@@ -31,7 +31,7 @@ export interface CookbookSkill {
     name: string;
 }
 
-/** The skills a cookbook references, or that no checker could read them. */
+/** The skills a cookbook declares, or that no checker could read them. */
 export type CookbookSkillsResult =
     | { status: "ok"; checker: string; list_skills: CookbookSkill[] }
     | { status: "unavailable"; checker: string; reason: string };
@@ -50,8 +50,8 @@ export interface RunaChecker {
     check(dir: string): Promise<CheckResult>;
 
     /**
-     * Read the skill folders a cookbook's own modules reference, each once, in the order first
-     * referenced.
+     * Read the skill folders a cookbook's own modules declare, each once, in the order first
+     * declared.
      *
      * @param dir - the cookbook's root
      * @returns the skills, or `unavailable` with the reason
@@ -65,6 +65,8 @@ export class RunaCcCliChecker implements RunaChecker {
     static readonly COMMAND = "runa-cc";
     private static readonly _DIAGNOSTICS_FORMAT = "runa-cc-diagnostics";
     private static readonly _OUTLINE_FORMAT = "runa-cc-outline";
+    /** The outline version of a cookbook, whose top-level `skills` lists the folders its modules declare. */
+    private static readonly _OUTLINE_VERSION_COOKBOOK = 4;
     private static readonly _EXIT_OK = 0;
     private static readonly _EXIT_REFUSED = 1;
 
@@ -121,9 +123,20 @@ export class RunaCcCliChecker implements RunaChecker {
         if (run.status === "unavailable") {
             return run;
         }
-        const list_skills = run.exit_code === RunaCcCliChecker._EXIT_OK
-            ? RunaCcCliChecker._parse_skills(run.stdout)
-            : undefined;
+        const document = run.exit_code === RunaCcCliChecker._EXIT_OK ? RunaCcCliChecker._json(run.stdout) : undefined;
+        const version = document?.["version"];
+        if (
+            document?.["format"] === RunaCcCliChecker._OUTLINE_FORMAT
+            && version !== RunaCcCliChecker._OUTLINE_VERSION_COOKBOOK
+        ) {
+            return {
+                status: "unavailable",
+                checker: run.checker,
+                reason: `this runa-cc writes outline version ${JSON.stringify(version) ?? "none"}, `
+                    + `and cookbooks reads version ${RunaCcCliChecker._OUTLINE_VERSION_COOKBOOK}`,
+            };
+        }
+        const list_skills = document === undefined ? undefined : RunaCcCliChecker._parse_skills(document);
         if (list_skills === undefined) {
             return {
                 status: "unavailable",
@@ -200,13 +213,11 @@ export class RunaCcCliChecker implements RunaChecker {
         return list_values.map((value: unknown) => RunaCcCliChecker._diagnostic({ value, default_file }));
     }
 
-    /** The skills of an outline report, or undefined when it is not one that lists them. */
-    private static _parse_skills(stdout: string): CookbookSkill[] | undefined {
-        const document = RunaCcCliChecker._json(stdout);
-        const list_values = document?.["skills"];
+    /** The skills of a cookbook's outline, or undefined when it is not one that lists them. */
+    private static _parse_skills(document: Record<string, unknown>): CookbookSkill[] | undefined {
+        const list_values = document["skills"];
         if (
-            document === undefined
-            || document["format"] !== RunaCcCliChecker._OUTLINE_FORMAT
+            document["format"] !== RunaCcCliChecker._OUTLINE_FORMAT
             || !Array.isArray(list_values)
         ) {
             return undefined;
