@@ -71,8 +71,10 @@ interface CommandResult {
 
 /** The `cookbooks` command line. */
 export class Cli {
-    /** This package's version. */
-    static readonly VERSION = "0.1.0";
+    /** Where package.json lies from this file, in both dist/ and build/src/. */
+    static readonly LIST_PACKAGE_PATHS = ["../package.json", "../../package.json"];
+    /** This package's version, as its package.json gives it, so a release never reports another. */
+    static readonly VERSION = Cli._package_version();
     /** Exit code of a command that succeeded. */
     static readonly EXIT_OK = 0;
     /** Exit code of a command that failed, or of a check that refused the cookbook. */
@@ -875,5 +877,21 @@ export class Cli {
             list_lines: options.list_lines,
             exit_code: Cli.EXIT_OK,
         };
+    }
+
+    /** Read this package's version from its package.json. */
+    private static _package_version(): string {
+        const here = path.dirname(new URL(import.meta.url).pathname);
+        for (const relative of Cli.LIST_PACKAGE_PATHS) {
+            const candidate = path.join(here, relative);
+            if (!fs.existsSync(candidate)) {
+                continue;
+            }
+            const parsed: unknown = JSON.parse(fs.readFileSync(candidate, "utf8"));
+            if (typeof parsed === "object" && parsed !== null && "name" in parsed && "version" in parsed && parsed.name === "cookbooks" && typeof parsed.version === "string") {
+                return parsed.version;
+            }
+        }
+        return "unknown";
     }
 }
