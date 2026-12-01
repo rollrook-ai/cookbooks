@@ -415,6 +415,14 @@ test("without runa-cc a cookbook installs with no skills and a warning; update i
     );
     assert.deepEqual(fixture.skills_runner.list_calls, []);
 
+    const refused = fake_runa_cc("echo '{\"format\":\"runa-cc-outline\",\"version\":4,\"ok\":false,\"skills\":[]}'\nexit 1");
+    const refused_run = await fixture.run(["update", "blind"], { checker: new RunaCcCliChecker({ PATH: refused }) });
+    assert.match(
+        refused_run.stdout,
+        /warning: blind's skills were not installed: runa-cc refused the cookbook; run cookbooks check for its faults/,
+    );
+    assert.deepEqual(fixture.skills_runner.list_calls, []);
+
     const updated = await fixture.run(["update", "blind", "--json"]);
     assert.equal(updated.exit_code, 0, updated.stderr);
     assert.deepEqual((updated.json["updates"] as Record<string, unknown>[])[0]?.["skills_installed"], ["blind-s"]);

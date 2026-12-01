@@ -61,7 +61,7 @@ A cookbook's skills are the skill folders its own modules declare, each as a glo
 
 For a git source (`repository`, or a `copy` from git) the lock records, per skill, `commit` (the commit of the repository holding the folder: the submodule's pin when the folder is in a submodule) and `tree` (the folder's tree hash at that commit). `update` reinstalls a skill only when its `tree` changed, so moving a submodule to a commit that leaves the folder untouched installs nothing. Skills of local sources, linked ones included, have neither and are reinstalled on every update, so edits to a linked skill reach the agents with `cookbooks update <name>`.
 
-When runa-cc is not on PATH, or writes an outline version other than 4, the cookbook is still installed or updated, but its skills are left as they were (none on a first install), and a `warning:` line says why. Run `cookbooks update <name>` once runa-cc is there to install them.
+When runa-cc is not on PATH, writes an outline version other than 4 or refuses the cookbook, the cookbook is still installed or updated, but its skills are left as they were (none on a first install), and a `warning:` line says why. Run `cookbooks update <name>` once runa-cc is there to install them.
 
 Removal goes through `npx -y skills remove <names…> --yes [--global]`, which unlinks the skill from every agent. A skill is removed only when no other cookbook left in the scope brings one of the same name.
 

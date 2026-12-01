@@ -123,12 +123,10 @@ export class RunaCcCliChecker implements RunaChecker {
         if (run.status === "unavailable") {
             return run;
         }
-        const document = run.exit_code === RunaCcCliChecker._EXIT_OK ? RunaCcCliChecker._json(run.stdout) : undefined;
+        const document = RunaCcCliChecker._json(run.stdout);
+        const is_outline = document?.["format"] === RunaCcCliChecker._OUTLINE_FORMAT;
         const version = document?.["version"];
-        if (
-            document?.["format"] === RunaCcCliChecker._OUTLINE_FORMAT
-            && version !== RunaCcCliChecker._OUTLINE_VERSION_COOKBOOK
-        ) {
+        if (is_outline && version !== RunaCcCliChecker._OUTLINE_VERSION_COOKBOOK) {
             return {
                 status: "unavailable",
                 checker: run.checker,
@@ -136,7 +134,16 @@ export class RunaCcCliChecker implements RunaChecker {
                     + `and cookbooks reads version ${RunaCcCliChecker._OUTLINE_VERSION_COOKBOOK}`,
             };
         }
-        const list_skills = document === undefined ? undefined : RunaCcCliChecker._parse_skills(document);
+        if (is_outline && run.exit_code === RunaCcCliChecker._EXIT_REFUSED) {
+            return {
+                status: "unavailable",
+                checker: run.checker,
+                reason: "runa-cc refused the cookbook; run cookbooks check for its faults",
+            };
+        }
+        const list_skills = document === undefined || run.exit_code !== RunaCcCliChecker._EXIT_OK
+            ? undefined
+            : RunaCcCliChecker._parse_skills(document);
         if (list_skills === undefined) {
             return {
                 status: "unavailable",
