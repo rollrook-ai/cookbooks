@@ -1,6 +1,6 @@
 {
   "name": "cookbooks",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Install, update and author Runa cookbooks, with the skills they bring.",
   "type": "module",
   "bin": {
