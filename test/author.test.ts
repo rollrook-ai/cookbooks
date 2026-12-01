@@ -42,8 +42,9 @@ test("init scaffolds cookbook.toml, main.runa, skills/.gitkeep and README.md", a
     assert.equal(manifest.version, "0.1.0");
     assert.equal(manifest.entry, "main.runa");
     const main = fs.readFileSync(path.join(dir, "main.runa"), "utf8");
-    assert.match(main, /^task main\n/);
-    assert.match(main, /\nstart main\n$/);
+    assert.match(main, /^from runa import Do, Start\n/);
+    assert.match(main, /\ndef main\(\) -> None:\n {4}Do\("/);
+    assert.match(main, /\nStart\(main\)\n$/);
     assert.match(fs.readFileSync(path.join(dir, "README.md"), "utf8"), /^# my-book\n/);
     assert.doesNotMatch(fs.readFileSync(path.join(dir, "cookbook.toml"), "utf8"), /\[skills\]/);
     assert.doesNotMatch(fs.readFileSync(path.join(dir, "README.md"), "utf8"), /\[skills\]/);

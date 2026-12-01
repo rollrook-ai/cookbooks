@@ -141,7 +141,7 @@ Looks in the project, then the global scope. `--json` gives the lock entry under
     cookbooks init [dir] [--name <name>] [--description <text>] [--json]
     cookbooks init <dir> --template <template> [--name <name>] [--description <text>] [--json]
 
-Without `--template`, writes `cookbook.toml`, `main.runa` (a `task main` and `start main`), `skills/.gitkeep` and `README.md` into `dir` (default: the current directory), creating it. The name defaults to the directory's name, lowercased with other characters turned to `-`. A directory that already has a cookbook.toml is refused; other files already there are left alone. It does not run `git init`; `skill add` needs one.
+Without `--template`, writes `cookbook.toml`, `main.runa` (a task `def main() -> None:` and `Start(main)`), `skills/.gitkeep` and `README.md` into `dir` (default: the current directory), creating it. The name defaults to the directory's name, lowercased with other characters turned to `-`. A directory that already has a cookbook.toml is refused; other files already there are left alone. It does not run `git init`; `skill add` needs one.
 
 ```json
 { "ok": true, "command": "init", "name": "my-book", "dir": "/work/my-book", "files": ["cookbook.toml", "main.runa", "skills/.gitkeep", "README.md"] }

@@ -13,7 +13,7 @@ export interface ScaffoldOutcome {
     list_files: string[];
 }
 
-/** Writes a new cookbook: cookbook.toml, main.runa with `task main` and `start main`, skills/ and a README. */
+/** Writes a new cookbook: cookbook.toml, main.runa with a task `main` and `Start(main)`, skills/ and a README. */
 export class Scaffold {
     /** The version a new cookbook starts at. */
     static readonly VERSION_INITIAL = "0.1.0";
@@ -88,7 +88,8 @@ export class Scaffold {
             `# ${options.name}`,
             "",
             ...(options.description === "" ? [] : [options.description, ""]),
-            "A Runa cookbook. Its program starts at `main.runa`; the skills it brings are the folders under `skills/` its modules reference.",
+            "A Runa cookbook. Its program starts at `main.runa`; the skills it brings are the folders under `skills/` its modules declare,"
+                + " each as a global such as `design = Skill(\"./skills/<repo>/<folder>\")` that an f-string names as `{design}`.",
             "",
             "## Usage",
             "",
@@ -114,10 +115,14 @@ export class Scaffold {
 
     private static _entry(): string {
         return [
-            "task main",
-            "  do \"Say what this cookbook is for, then do its first step.\"",
+            "from runa import Do, Start",
             "",
-            "start main",
+            "",
+            "def main() -> None:",
+            "    Do(\"Say what this cookbook is for, then do its first step.\")",
+            "",
+            "",
+            "Start(main)",
             "",
         ].join("\n");
     }
