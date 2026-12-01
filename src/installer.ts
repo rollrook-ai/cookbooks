@@ -61,7 +61,7 @@ export class Installer {
 
     /**
      * @param options - the scope, the git client, the skills runner, the checker that reads which
-     *     skills a cookbook references, the parser for dependency sources and where progress lines go
+     *     skills a cookbook declares, the parser for dependency sources and where progress lines go
      */
     constructor(options: {
         scope: Scope;

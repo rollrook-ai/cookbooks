@@ -27,13 +27,14 @@ export interface SkillAddOutcome {
 export interface SkillRemoveOutcome {
     /** The submodule removed, from the cookbook root. */
     submodule: string;
-    /** Why no check was made that no module still references a skill in it, undefined when one was. */
+    /** Why no check was made that no module still declares a skill in it, undefined when one was. */
     unchecked_reason: string | undefined;
 }
 
 /**
  * Adds and removes the skills a cookbook brings, each a git submodule under `skills/`. A module
- * references a skill by its folder; runa-cc lists the folders a cookbook's modules reference.
+ * declares a skill by its folder, as `name = Skill("./path")`; runa-cc lists the folders a cookbook's
+ * modules declare.
  */
 export class CookbookSkills {
     /** The folder skill submodules live under. */
@@ -42,14 +43,14 @@ export class CookbookSkills {
     private readonly _git: Git;
     private readonly _checker: RunaChecker;
 
-    /** @param options - the git client, and the checker that reads which skills a cookbook references */
+    /** @param options - the git client, and the checker that reads which skills a cookbook declares */
     constructor(options: { git: Git; checker: RunaChecker }) {
         this._git = options.git;
         this._checker = options.checker;
     }
 
     /**
-     * Add a skill's repository as a submodule pinned at a ref, for the cookbook's modules to reference.
+     * Add a skill's repository as a submodule pinned at a ref, for the cookbook's modules to declare.
      *
      * @param options - the cookbook's root, the skill's repository and the folder inside it
      * @returns what was added
@@ -108,13 +109,13 @@ export class CookbookSkills {
 
     /**
      * Remove a skill submodule, refused while runa-cc lists a skill folder inside it that a module
-     * references; when runa-cc cannot say, it is removed unchecked.
+     * declares; when runa-cc cannot say, it is removed unchecked.
      *
      * @param options - the cookbook's root and the submodule, as `skills/<repo>` or `<repo>`
      * @returns what was removed
      * @throws UsageError when the cookbook is not in a git repository or the name is not one submodule
      * @throws NotFoundError when `skills/<repo>` is not a submodule
-     * @throws ConflictError when a module still references a skill folder inside it
+     * @throws ConflictError when a module still declares a skill folder inside it
      */
     async remove(options: { cookbook_dir: string; submodule: string }): Promise<SkillRemoveOutcome> {
         Manifest.read(options.cookbook_dir);
@@ -130,7 +131,7 @@ export class CookbookSkills {
                 .filter((folder) => folder === submodule || folder.startsWith(`${submodule}/`));
             if (list_used.length > 0) {
                 throw new ConflictError(
-                    `the cookbook's modules still reference ${list_used.join(", ")}; remove those references first`,
+                    `the cookbook's modules still declare ${list_used.join(", ")}; remove those Skill declarations first`,
                 );
             }
         }
@@ -139,6 +140,21 @@ export class CookbookSkills {
             submodule,
             unchecked_reason: result.status === "unavailable" ? result.reason : undefined,
         };
+    }
+
+    /**
+     * The global a module at the cookbook's root declares a skill with, named after the skill.
+     *
+     * @param options - the skill's name and its folder from the cookbook root
+     * @returns the declaration, such as `frontend_design = Skill("./skills/skills/skills/frontend-design")`
+     */
+    static declaration(options: { name: string; folder: string }): string {
+        const words = options.name
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, "_")
+            .replace(/^_+|_+$/g, "");
+        const alias = /^[a-z_]/.test(words) ? words : `skill_${words}`;
+        return `${alias} = Skill(${JSON.stringify(`./${options.folder}`)})`;
     }
 
     /**

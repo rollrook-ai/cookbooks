@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { RunaCcCliChecker } from "../src/checker.js";
+import { CookbookSkills } from "../src/cookbook_skills.js";
 import { Manifest } from "../src/manifest.js";
 import { Fixture, skill_text } from "./fixture.js";
 
@@ -91,7 +92,7 @@ test("skill add pins the skill repository as a submodule and reports its folder;
     const second = await fixture.run(["skill", "add", "acme/toolkit/skills/trace", "--dir", book]);
     assert.equal(second.exit_code, 0, second.stderr);
     assert.match(second.stdout, /^Added skill trace in skills\/toolkit\/skills\/trace\n/);
-    assert.match(second.stdout, /A module brings the skill by referencing its folder, skills\/toolkit\/skills\/trace/);
+    assert.match(second.stdout, /Declare it in a module at the cookbook's root: trace = Skill\("\.\/skills\/toolkit\/skills\/trace"\)/);
 
     const no_skill = await fixture.run(["skill", "add", "acme/toolkit", "--path", "nowhere", "--dir", book, "--json"]);
     assert.equal((no_skill.json["error"] as Record<string, unknown>)["code"], "manifest");
@@ -100,7 +101,7 @@ test("skill add pins the skill repository as a submodule and reports its folder;
     fixture.checker.reference("book", "skills/toolkit/skills/trace");
     const referenced = await fixture.run(["skill", "rm", "toolkit", "--dir", book, "--json"]);
     assert.equal((referenced.json["error"] as Record<string, unknown>)["code"], "conflict");
-    assert.match(String((referenced.json["error"] as Record<string, unknown>)["message"]), /still reference skills\/toolkit\/skills\/trace/);
+    assert.match(String((referenced.json["error"] as Record<string, unknown>)["message"]), /still declare skills\/toolkit\/skills\/trace/);
     assert.ok(fs.existsSync(path.join(book, "skills/toolkit")));
 
     fixture.checker.reference("book");
@@ -117,6 +118,17 @@ test("skill add pins the skill repository as a submodule and reports its folder;
     assert.equal((nested.json["error"] as Record<string, unknown>)["code"], "usage");
 });
 
+test("a skill's declaration names a global after the skill and its path from the cookbook root", () => {
+    assert.equal(
+        CookbookSkills.declaration({ name: "frontend-design", folder: "skills/skills/skills/frontend-design" }),
+        'frontend_design = Skill("./skills/skills/skills/frontend-design")',
+    );
+    assert.equal(
+        CookbookSkills.declaration({ name: "3D Charts", folder: "skills/viz" }),
+        'skill_3d_charts = Skill("./skills/viz")',
+    );
+});
+
 test("skill remove without runa-cc removes the submodule and warns it did not check the references", async () => {
     const toolkit = fixture.make_repo({ name: "toolkit", map_files: { "SKILL.md": skill_text("toolkit") } });
     const book = path.join(fixture.project, "book");
@@ -126,7 +138,7 @@ test("skill remove without runa-cc removes the submodule and warns it did not ch
     const checker = new RunaCcCliChecker({ PATH: path.join(fixture.root, "empty-bin") });
     const removed = await fixture.run(["skill", "rm", "toolkit", "--dir", book], { checker });
     assert.equal(removed.exit_code, 0, removed.stderr);
-    assert.match(removed.stdout, /Removed submodule skills\/toolkit\nwarning: did not check that no module references a skill in skills\/toolkit: runa-cc is not on PATH/);
+    assert.match(removed.stdout, /Removed submodule skills\/toolkit\nwarning: did not check that no module declares a skill in skills\/toolkit: runa-cc is not on PATH/);
     assert.ok(!fs.existsSync(path.join(book, "skills/toolkit")));
 });
 

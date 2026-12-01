@@ -110,7 +110,7 @@ export class Cli {
         "  owners               List the GitHub user and organizations a cookbook can be published under",
         "  publish [dir]        Make the cookbook's GitHub repository if needed, point origin at it and push",
         "  skill add <source>   Pin a skill's repository as a submodule under skills/",
-        "  skill remove <repo>  Remove a skill submodule no module references (alias: skill rm)",
+        "  skill remove <repo>  Remove a skill submodule no module declares (alias: skill rm)",
         "  check [dir]          Check a cookbook's manifest and compile it with runa-cc",
         "",
         "Add Options:",
@@ -728,7 +728,7 @@ export class Cli {
                 list_lines: [
                     `Added skill ${outcome.name} in ${outcome.folder}`,
                     `  Submodule ${outcome.submodule} at ${Installer.short_commit(outcome.commit)}${outcome.ref === undefined ? "" : ` (${outcome.ref})`}`,
-                    `  A module brings the skill by referencing its folder, ${outcome.folder}`,
+                    `  Declare it in a module at the cookbook's root: ${CookbookSkills.declaration(outcome)}`,
                 ],
                 map_json: {
                     command: "skill add",
@@ -748,7 +748,7 @@ export class Cli {
             const outcome = await cookbook_skills.remove({ cookbook_dir, submodule });
             const list_warnings = outcome.unchecked_reason === undefined
                 ? []
-                : [`did not check that no module references a skill in ${outcome.submodule}: ${outcome.unchecked_reason}`];
+                : [`did not check that no module declares a skill in ${outcome.submodule}: ${outcome.unchecked_reason}`];
             return Cli._text({
                 list_lines: [
                     `Removed submodule ${outcome.submodule}`,

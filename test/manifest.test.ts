@@ -50,7 +50,7 @@ test("a [skills] table is refused, saying where skills are referenced now", () =
     const text = "[cookbook]\nname = \"a\"\nversion = \"1.0.0\"\n\n[skills]\ns = { path = \"skills/s\" }\n";
     assert.throws(
         () => Manifest.parse({ text, origin: "cookbook.toml" }),
-        (err: unknown) => err instanceof ManifestError && /\[skills\] is no longer read; reference each skill's folder from the modules/.test(err.message),
+        (err: unknown) => err instanceof ManifestError && /\[skills\] is no longer read; declare each skill in the modules that use it as name = Skill\("\.\/path"\)/.test(err.message),
     );
 });
 

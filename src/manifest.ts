@@ -86,8 +86,8 @@ export class Manifest {
         }
         if (document[Manifest._KEY_SKILLS] !== undefined) {
             throw new ManifestError(
-                `${options.origin}: [skills] is no longer read; reference each skill's folder from the modules`
-                + " that use it, and delete [skills]",
+                `${options.origin}: [skills] is no longer read; declare each skill in the modules that use it`
+                + " as name = Skill(\"./path\"), and delete [skills]",
             );
         }
         const list_warnings: string[] = [];
