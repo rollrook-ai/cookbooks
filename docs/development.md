@@ -24,7 +24,7 @@ TypeScript in strict mode, ESM, Node 18.17 or later, one runtime dependency (smo
 | `template.ts` | `init --template` and `templates`: the built-in templates, fetching a template and starting a repository from it |
 | `github.ts` | `owners` and `publish`: finding the GitHub token, the REST API, making the repository, origin and the push |
 
-`RunaChecker` is the seam for the compiler, which both checks a cookbook and lists the skill folders its modules reference: `RunaCcCliChecker` runs the `runa-cc` on PATH (`check --format json` and `outline`), and a checker that loads runa-cc's WebAssembly module and calls `runa_cc_check_cookbook` with the cookbook as JSON (runa-cc's docs/modules.md) can replace it without touching anything else. The same goes for `SkillsRunner`, which tests replace with a recorder.
+`RunaChecker` is the seam for the compiler, which both checks a cookbook and lists the skill folders its modules declare (the top-level `skills` of outline version 4): `RunaCcCliChecker` runs the `runa-cc` on PATH (`check --format json` and `outline`), and a checker that loads runa-cc's WebAssembly module and calls `runa_cc_check_cookbook` with the cookbook as JSON (runa-cc's docs/modules.md) can replace it without touching anything else. The same goes for `SkillsRunner`, which tests replace with a recorder.
 
 ## Tests
 

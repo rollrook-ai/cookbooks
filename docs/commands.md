@@ -24,7 +24,7 @@ with exit code 1. The codes are `usage`, `source`, `manifest`, `git`, `skills`, 
 
 A repository root (`owner/repo`, a git URL) is installed as the git repository itself, at the ref: a branch tracking origin, a tag or commit detached. A folder inside a repository is installed as a copy without `.git`, and so is a local directory. `--link` installs a local directory as a symbolic link to it instead, for authoring a checkout in place; it refuses any other source with `usage`. A local directory that already is its own install directory, as RollRook makes a new cookbook in `~/.cookbooks/<name>`, is registered where it is as `authored`: nothing is copied or linked, and removing it never deletes it. The lock records which as `install`; see [installing.md](installing.md#fetching).
 
-The skills installed are the skill folders the cookbook's modules reference, as the `runa-cc` on PATH lists them; without runa-cc the cookbook is installed with no skills and a `warning:` line (see [installing.md](installing.md#skills)).
+The skills installed are the skill folders the cookbook's modules declare with `Skill("./path")`, as the `runa-cc` on PATH lists them; without runa-cc the cookbook is installed with no skills and a `warning:` line (see [installing.md](installing.md#skills)).
 
 `-g` installs into `~/.cookbooks` and the global lock instead of `./.cookbooks` and `./cookbooks-lock.json`. `-y` is accepted as `npx skills` accepts it; cookbooks never prompts. Adding over an installed repository that holds uncommitted changes, untracked files or unpushed commits is refused with `conflict`; `--force` replaces it anyway.
 
@@ -108,7 +108,7 @@ Without a name, every cookbook of both scopes (or of the one `-g`/`-p` names). E
 - a `copy` is cloned or copied again and its directory replaced.
 - a `link` is left as it is; only its skills are synced.
 
-When the commit is the one installed it is `unchanged`; otherwise it is `updated`, and each skill is reinstalled only if its folder's tree changed (see [installing.md](installing.md#skills)). Skills the new version no longer references are removed. A local source, copied or linked, has all its skills reinstalled. New dependencies are installed; dependencies the new version dropped are removed when nothing else needs them.
+When the commit is the one installed it is `unchanged`; otherwise it is `updated`, and each skill is reinstalled only if its folder's tree changed (see [installing.md](installing.md#skills)). Skills the new version no longer declares are removed. A local source, copied or linked, has all its skills reinstalled. New dependencies are installed; dependencies the new version dropped are removed when nothing else needs them.
 
 ```json
 {
@@ -255,9 +255,9 @@ With none, both fail with `auth` and say how to sign in; a token GitHub refuses 
 
 Work on the cookbook in `--dir` (default: the current directory), which must be inside a git work tree.
 
-`skill add` runs `git submodule add <url> skills/<repo>`, checks out `@ref` in it and stages it. It does not touch cookbook.toml: it reports the skill's folder, `skills/<repo>/<folder>` from the cookbook root, and its name (the SKILL.md's `name`, else the folder's), and a module brings the skill by referencing that folder. The folder is `--path`, else the subpath of an `owner/repo/sub/folder` source, else the repository root; it must hold a SKILL.md. When `skills/<repo>` is already a submodule (a second skill from the same repository) it is reused; with `@ref` it is moved to that ref, which moves the other skills from it too. On a failure a submodule added by this run is taken out again.
+`skill add` runs `git submodule add <url> skills/<repo>`, checks out `@ref` in it and stages it. It does not touch cookbook.toml: it reports the skill's folder, `skills/<repo>/<folder>` from the cookbook root, and its name (the SKILL.md's `name`, else the folder's), and the line a module at the cookbook's root declares it with, such as `gwatch_cuda_pc_sampling = Skill("./skills/G-Watch/skills/gwatch-cuda-pc-sampling")`, a global that an f-string names to the agent as `{gwatch_cuda_pc_sampling}`; a module elsewhere writes the path from its own folder. The folder is `--path`, else the subpath of an `owner/repo/sub/folder` source, else the repository root; it must hold a SKILL.md. When `skills/<repo>` is already a submodule (a second skill from the same repository) it is reused; with `@ref` it is moved to that ref, which moves the other skills from it too. On a failure a submodule added by this run is taken out again.
 
-`skill remove` deinitialises and removes the submodule `skills/<repo>`, including its `.git/modules` copy, and every skill in it. It is refused with `conflict` while `runa-cc outline` lists a skill folder inside it that a module still references: remove those references first. When runa-cc is not on PATH it removes the submodule unchecked and says so in `warnings`. Anything that is not a submodule directly under `skills/` is `not_found` or `usage`.
+`skill remove` deinitialises and removes the submodule `skills/<repo>`, including its `.git/modules` copy, and every skill in it. It is refused with `conflict` while `runa-cc outline` lists a skill folder inside it that a module still declares: remove those `Skill` declarations first. When runa-cc is not on PATH it removes the submodule unchecked and says so in `warnings`. Anything that is not a submodule directly under `skills/` is `not_found` or `usage`.
 
 ```json
 { "ok": true, "command": "skill add", "skill": { "name": "gwatch-cuda-pc-sampling", "folder": "skills/G-Watch/skills/gwatch-cuda-pc-sampling", "submodule": "skills/G-Watch", "url": "https://github.com/rollrook-ai/G-Watch.git", "ref": "v1.0", "commit": "c95acda44f954658891ae7b0454f72ac22739179" } }
@@ -268,7 +268,7 @@ Work on the cookbook in `--dir` (default: the current directory), which must be 
 
     cookbooks check [dir] [--json]
 
-Reads the cookbook.toml and checks what cookbooks owns: the entry exists and every dependency is installed in `<dir>/.cookbooks` or `~/.cookbooks` (a warning when not). Then it runs `runa-cc check --format json <dir>` with the `runa-cc` on PATH, which checks the skill folders the modules reference.
+Reads the cookbook.toml and checks what cookbooks owns: the entry exists and every dependency is installed in `<dir>/.cookbooks` or `~/.cookbooks` (a warning when not). Then it runs `runa-cc check --format json <dir>` with the `runa-cc` on PATH, which checks the skill folders the modules declare.
 
 | Exit | `status` | Means |
 |---|---|---|
