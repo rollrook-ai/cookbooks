@@ -20,6 +20,7 @@ A cookbook lands in `.cookbooks/<name>` in one of three ways, which the lock rec
 | `repository` | `owner/repo`, a git URL, a `{ git = … }` dependency | the git repository itself, with its `.git` and origin |
 | `copy` | a folder inside a repository (`owner/repo/sub/folder`, a path dependency in a repository); a local directory | a copy of the folder without any `.git` |
 | `link` | a local directory added with `--link` | a symbolic link to that directory |
+| `authored` | a cookbook the user made right in its install directory, added from there | the directory itself, registered where it is; `update` re-syncs its skills and `remove` only forgets it, never deleting the user's work |
 
 **repository.** The repository is cloned into a staging directory under `.cookbooks`, then moved into place. With a ref, a branch is checked out as that branch tracking `origin/<branch>`; a tag or commit is checked out detached. Without one the clone stays on the default branch, tracking origin. Every submodule is then brought in at its pinned commit with `git submodule update --init --recursive --recommend-shallow`, so a submodule whose `.gitmodules` entry says `shallow = true` is cloned with depth 1. The install is an ordinary clone: edit it, commit and push from it, and `update` moves it in place rather than replacing it (see below).
 
