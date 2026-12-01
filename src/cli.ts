@@ -11,7 +11,7 @@ import { type LockEntry, LockFile } from "./lock.js";
 import { type CookbookManifest, Manifest } from "./manifest.js";
 import { Scaffold } from "./scaffold.js";
 import { Scope, type ScopeKind } from "./scope.js";
-import { NpxSkillsRunner, SkillFolder, type SkillsRunner } from "./skills_runner.js";
+import { NpxSkillsRunner, type SkillsRunner } from "./skills_runner.js";
 import { SourceParser } from "./source.js";
 import { Templates } from "./template.js";
 
@@ -109,8 +109,8 @@ export class Cli {
         "  templates            List the templates that come with cookbooks",
         "  owners               List the GitHub user and organizations a cookbook can be published under",
         "  publish [dir]        Make the cookbook's GitHub repository if needed, point origin at it and push",
-        "  skill add <source>   Add a skill as a submodule under skills/ and to [skills]",
-        "  skill remove <name>  Remove a skill, and its submodule when nothing else uses it (alias: skill rm)",
+        "  skill add <source>   Pin a skill's repository as a submodule under skills/",
+        "  skill remove <repo>  Remove a skill submodule no module references (alias: skill rm)",
         "  check [dir]          Check a cookbook's manifest and compile it with runa-cc",
         "",
         "Add Options:",
@@ -141,7 +141,6 @@ export class Cli {
         "",
         "Skill Options:",
         "  --path <folder>      The skill's folder inside its repository (default: the root)",
-        "  --name <name>        The skill's name under [skills] (default: its SKILL.md name)",
         "  --dir <cookbook>     The cookbook to change (default: the current directory)",
         "",
         "Options:",
@@ -348,6 +347,7 @@ export class Cli {
             scope: this._scope(options.kind),
             git: this._git,
             skills_runner: this._skills_runner,
+            checker: this._checker,
             parser: this._parser,
             on_progress: (message) => sink.write(`${message}\n`),
         });
@@ -716,19 +716,19 @@ export class Cli {
         const action = options.list_args[0];
         const list_rest = options.list_args.slice(1);
         const cookbook_dir = path.resolve(this._options.cwd, options.flags.dir ?? ".");
-        const cookbook_skills = new CookbookSkills(this._git);
+        const cookbook_skills = new CookbookSkills({ git: this._git, checker: this._checker });
         if (action === "add") {
             const source = this._parser.parse(Cli._exactly_one({ list_args: list_rest, what: "skill add <source>" }));
             const outcome = await cookbook_skills.add({
                 cookbook_dir,
                 source,
                 folder: options.flags.folder,
-                name: options.flags.name,
             });
             return Cli._text({
                 list_lines: [
-                    `Added skill ${outcome.name} from ${outcome.folder}`,
+                    `Added skill ${outcome.name} in ${outcome.folder}`,
                     `  Submodule ${outcome.submodule} at ${Installer.short_commit(outcome.commit)}${outcome.ref === undefined ? "" : ` (${outcome.ref})`}`,
+                    `  A module brings the skill by referencing its folder, ${outcome.folder}`,
                 ],
                 map_json: {
                     command: "skill add",
@@ -744,24 +744,24 @@ export class Cli {
             });
         }
         if (action === "remove" || action === "rm") {
-            const name = Cli._exactly_one({ list_args: list_rest, what: "skill remove <name>" });
-            const outcome = await cookbook_skills.remove({ cookbook_dir, name });
+            const submodule = Cli._exactly_one({ list_args: list_rest, what: "skill remove <skills/repo>" });
+            const outcome = await cookbook_skills.remove({ cookbook_dir, submodule });
+            const list_warnings = outcome.unchecked_reason === undefined
+                ? []
+                : [`did not check that no module references a skill in ${outcome.submodule}: ${outcome.unchecked_reason}`];
             return Cli._text({
                 list_lines: [
-                    `Removed skill ${outcome.name}`,
-                    ...(outcome.removed_submodule === undefined ? [] : [`  Removed submodule ${outcome.removed_submodule}`]),
+                    `Removed submodule ${outcome.submodule}`,
+                    ...list_warnings.map((warning) => `warning: ${warning}`),
                 ],
                 map_json: {
                     command: "skill remove",
-                    skill: {
-                        name: outcome.name,
-                        folder: outcome.folder,
-                        removed_submodule: outcome.removed_submodule ?? null,
-                    },
+                    skill: { submodule: outcome.submodule },
+                    warnings: list_warnings,
                 },
             });
         }
-        throw new UsageError("skill takes add <source> or remove <name>");
+        throw new UsageError("skill takes add <source> or remove <skills/repo>");
     }
 
     private async _check(options: { list_args: string[]; flags: CliFlags }): Promise<CommandResult> {
@@ -812,14 +812,6 @@ export class Cli {
             .map((message) => ({ severity: "warning", message }));
         if (!fs.existsSync(path.join(options.dir, options.manifest.entry))) {
             list_problems.push({ severity: "error", message: `entry ${options.manifest.entry} does not exist` });
-        }
-        for (const [skill_name, folder] of options.manifest.map_skills) {
-            if (!SkillFolder.is_skill(path.join(options.dir, folder))) {
-                list_problems.push({
-                    severity: "error",
-                    message: `skill ${skill_name}: no ${SkillFolder.SKILL_FILE} in ${folder} (is its submodule checked out?)`,
-                });
-            }
         }
         for (const dependency_name of options.manifest.map_dependencies.keys()) {
             const list_candidates = [

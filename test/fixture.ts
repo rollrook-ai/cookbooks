@@ -3,8 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Cli } from "../src/cli.js";
-import type { RunaChecker } from "../src/checker.js";
-import type { SkillsRunner } from "../src/skills_runner.js";
+import type { CheckResult, CookbookSkill, CookbookSkillsResult, RunaChecker } from "../src/checker.js";
+import { Manifest } from "../src/manifest.js";
+import { SkillFolder, type SkillsRunner } from "../src/skills_runner.js";
 
 /** One call the recording skills runner received. */
 export interface SkillsCall {
@@ -48,6 +49,35 @@ export class RecordingSkillsRunner implements SkillsRunner {
     }
 }
 
+/**
+ * A checker standing in for runa-cc: every check passes, and a cookbook's skills are the folders set
+ * for its name, each named as runa-cc names it, by its SKILL.md `name`, else its folder's.
+ */
+export class FakeRunaChecker implements RunaChecker {
+    /** The skill folders each cookbook's modules reference, by cookbook name. */
+    readonly map_folders = new Map<string, string[]>();
+
+    async check(): Promise<CheckResult> {
+        return { status: "ok", checker: "fake-runa-cc", list_diagnostics: [] };
+    }
+
+    async skills(dir: string): Promise<CookbookSkillsResult> {
+        return {
+            status: "ok",
+            checker: "fake-runa-cc",
+            list_skills: (this.map_folders.get(Manifest.read(dir).name) ?? []).map((folder): CookbookSkill => ({
+                folder,
+                name: SkillFolder.installed_name(path.join(dir, folder)),
+            })),
+        };
+    }
+
+    /** Say which skill folders a cookbook's modules reference. */
+    reference(name: string, ...list_folders: string[]): void {
+        this.map_folders.set(name, list_folders);
+    }
+}
+
 /** What one command line run printed and returned. */
 export interface CliRun {
     exit_code: number;
@@ -65,6 +95,7 @@ export class Fixture {
     readonly work: string;
     readonly env: NodeJS.ProcessEnv;
     readonly skills_runner = new RecordingSkillsRunner();
+    readonly checker = new FakeRunaChecker();
 
     constructor() {
         this.root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cookbooks-test-")));
@@ -138,13 +169,11 @@ export class Fixture {
         const cookbook = this.make_repo({
             name: options.name,
             map_files: {
-                "cookbook.toml": manifest_text({
-                    name: options.name,
-                    skills: ["probe = { path = \"skills/toolkit/skills/probe\" }"],
-                }),
+                "cookbook.toml": manifest_text({ name: options.name }),
                 "main.runa": MAIN_RUNA,
             },
         });
+        this.checker.reference(options.name, "skills/toolkit/skills/probe");
         this.git(cookbook.work, "submodule", "add", "--quiet", skill.url, "skills/toolkit");
         this.git(cookbook.work, "commit", "--quiet", "-m", "pin toolkit");
         this.git(cookbook.work, "push", "--quiet", "origin", "HEAD:main");
@@ -177,7 +206,7 @@ export class Fixture {
             stdout: { write: (text: string) => { stdout += text; } },
             stderr: { write: (text: string) => { stderr += text; } },
             skills_runner: this.skills_runner,
-            checker: options.checker,
+            checker: options.checker ?? this.checker,
         });
         const exit_code = await cli.run();
         let json: Record<string, unknown> = {};
@@ -205,7 +234,6 @@ export function manifest_text(options: {
     name: string;
     version?: string;
     dependencies?: string[];
-    skills?: string[];
 }): string {
     return [
         "[cookbook]",
@@ -215,9 +243,6 @@ export function manifest_text(options: {
         "",
         "[dependencies]",
         ...(options.dependencies ?? []),
-        "",
-        "[skills]",
-        ...(options.skills ?? []),
         "",
     ].join("\n");
 }

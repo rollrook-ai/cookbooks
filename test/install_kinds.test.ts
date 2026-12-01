@@ -16,10 +16,11 @@ afterEach(() => {
 
 /** A cookbook repository with one skill at its root, and its install directory in the project. */
 function make_book(name: string): { work: string; url: string; installed: string } {
+    fixture.checker.reference(name, "skills/s");
     const repo = fixture.make_repo({
         name,
         map_files: {
-            "cookbook.toml": manifest_text({ name, skills: ["s = { path = \"skills/s\" }"] }),
+            "cookbook.toml": manifest_text({ name }),
             "main.runa": MAIN_RUNA,
             "skills/s/SKILL.md": skill_text(`${name}-s`),
         },
@@ -141,7 +142,7 @@ test("update of a repository at a tag moves to a newer tag in place, and an unch
     const inode = fs.statSync(path.join(book.installed, ".git")).ino;
     const unchanged = await fixture.run(["update", "released", "--json"]);
     assert.equal(first_update(unchanged.json)["status"], "unchanged");
-    fixture.commit_and_push({ work: book.work, map_files: { "cookbook.toml": manifest_text({ name: "released", version: "0.2.0", skills: ["s = { path = \"skills/s\" }"] }) } });
+    fixture.commit_and_push({ work: book.work, map_files: { "cookbook.toml": manifest_text({ name: "released", version: "0.2.0" }) } });
     const second = fixture.tag_and_push({ work: book.work, tag: "v2" });
     const moved = await fixture.run(["update", "released@v2", "--json"]);
     assert.equal(moved.exit_code, 0, moved.stderr);
@@ -179,11 +180,11 @@ test("remove and a second add refuse a repository holding local work, unless --f
 
 test("add --link links a local directory; update re-syncs its skills; remove takes only the link", async () => {
     const source = path.join(fixture.work, "linked");
+    fixture.checker.reference("linked", "skills/s");
     fixture.write_files(source, {
         "cookbook.toml": manifest_text({
             name: "linked",
             dependencies: ["sibling = { path = \"../sibling\" }"],
-            skills: ["s = { path = \"skills/s\" }"],
         }),
         "main.runa": MAIN_RUNA,
         "skills/s/SKILL.md": skill_text("linked-s"),
@@ -222,8 +223,9 @@ test("add --link links a local directory; update re-syncs its skills; remove tak
 
 test("a cookbook made in its own install directory is registered where it is, updated in place and never deleted", async () => {
     const installed = path.join(fixture.project, ".cookbooks", "mine");
+    fixture.checker.reference("mine", "skills/s");
     fixture.write_files(installed, {
-        "cookbook.toml": manifest_text({ name: "mine", skills: ["s = { path = \"skills/s\" }"] }),
+        "cookbook.toml": manifest_text({ name: "mine" }),
         "main.runa": MAIN_RUNA,
         "skills/s/SKILL.md": skill_text("mine-s"),
     });

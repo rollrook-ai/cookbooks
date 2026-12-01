@@ -23,6 +23,19 @@ export type CheckResult =
     | { status: "ok" | "refused"; checker: string; list_diagnostics: CheckDiagnostic[] }
     | { status: "unavailable"; checker: string; reason: string };
 
+/** A skill folder a cookbook's own modules reference. */
+export interface CookbookSkill {
+    /** The folder, from the cookbook root. */
+    folder: string;
+    /** The skill's name: its SKILL.md `name`, else the folder's last name. */
+    name: string;
+}
+
+/** The skills a cookbook references, or that no checker could read them. */
+export type CookbookSkillsResult =
+    | { status: "ok"; checker: string; list_skills: CookbookSkill[] }
+    | { status: "unavailable"; checker: string; reason: string };
+
 /**
  * Compile-checks a cookbook directory. runa-cc on PATH today; a bundled WebAssembly runa-cc,
  * taking the cookbook as JSON, can implement this later.
@@ -35,13 +48,23 @@ export interface RunaChecker {
      * @returns the verdict, or `unavailable` with the reason
      */
     check(dir: string): Promise<CheckResult>;
+
+    /**
+     * Read the skill folders a cookbook's own modules reference, each once, in the order first
+     * referenced.
+     *
+     * @param dir - the cookbook's root
+     * @returns the skills, or `unavailable` with the reason
+     */
+    skills(dir: string): Promise<CookbookSkillsResult>;
 }
 
-/** Runs `runa-cc check --format json <dir>` from PATH. */
+/** Runs `runa-cc check --format json <dir>` and `runa-cc outline <dir>` from PATH. */
 export class RunaCcCliChecker implements RunaChecker {
     /** The compiler's command name. */
     static readonly COMMAND = "runa-cc";
     private static readonly _DIAGNOSTICS_FORMAT = "runa-cc-diagnostics";
+    private static readonly _OUTLINE_FORMAT = "runa-cc-outline";
     private static readonly _EXIT_OK = 0;
     private static readonly _EXIT_REFUSED = 1;
 
@@ -70,6 +93,55 @@ export class RunaCcCliChecker implements RunaChecker {
 
     /** @inheritDoc */
     async check(dir: string): Promise<CheckResult> {
+        const run = await this._run({ dir, list_args: ["check", "--format", "json", dir] });
+        if (run.status === "unavailable") {
+            return run;
+        }
+        const list_diagnostics = RunaCcCliChecker._parse(run.stdout);
+        if (
+            list_diagnostics === undefined
+            || (run.exit_code !== RunaCcCliChecker._EXIT_OK && run.exit_code !== RunaCcCliChecker._EXIT_REFUSED)
+        ) {
+            return {
+                status: "unavailable",
+                checker: run.checker,
+                reason: `this runa-cc cannot check a cookbook directory yet (${run.detail})`,
+            };
+        }
+        return {
+            status: run.exit_code === RunaCcCliChecker._EXIT_OK ? "ok" : "refused",
+            checker: run.checker,
+            list_diagnostics,
+        };
+    }
+
+    /** @inheritDoc */
+    async skills(dir: string): Promise<CookbookSkillsResult> {
+        const run = await this._run({ dir, list_args: ["outline", dir] });
+        if (run.status === "unavailable") {
+            return run;
+        }
+        const list_skills = run.exit_code === RunaCcCliChecker._EXIT_OK
+            ? RunaCcCliChecker._parse_skills(run.stdout)
+            : undefined;
+        if (list_skills === undefined) {
+            return {
+                status: "unavailable",
+                checker: run.checker,
+                reason: `this runa-cc does not list a cookbook's skills (${run.detail})`,
+            };
+        }
+        return {
+            status: "ok",
+            checker: run.checker,
+            list_skills,
+        };
+    }
+
+    private async _run(options: { dir: string; list_args: string[] }): Promise<
+        | { status: "ran"; checker: string; exit_code: number; stdout: string; detail: string }
+        | { status: "unavailable"; checker: string; reason: string }
+    > {
         const executable = this.find();
         if (executable === undefined) {
             return {
@@ -82,8 +154,8 @@ export class RunaCcCliChecker implements RunaChecker {
         try {
             result = await ProcessRunner.run({
                 command: executable,
-                list_args: ["check", "--format", "json", dir],
-                cwd: dir,
+                list_args: options.list_args,
+                cwd: options.dir,
                 env: this._env,
             });
         } catch (err: unknown) {
@@ -92,22 +164,13 @@ export class RunaCcCliChecker implements RunaChecker {
             }
             throw err;
         }
-        const list_diagnostics = RunaCcCliChecker._parse(result.stdout);
-        if (
-            list_diagnostics === undefined
-            || (result.exit_code !== RunaCcCliChecker._EXIT_OK && result.exit_code !== RunaCcCliChecker._EXIT_REFUSED)
-        ) {
-            const detail = (result.stderr.trim() || result.stdout.trim()).split("\n")[0] ?? "";
-            return {
-                status: "unavailable",
-                checker: executable,
-                reason: `this runa-cc cannot check a cookbook directory yet (${detail || `exit ${result.exit_code}`})`,
-            };
-        }
+        const detail = (result.stderr.trim() || result.stdout.trim()).split("\n")[0] ?? "";
         return {
-            status: result.exit_code === RunaCcCliChecker._EXIT_OK ? "ok" : "refused",
+            status: "ran",
             checker: executable,
-            list_diagnostics,
+            exit_code: result.exit_code,
+            stdout: result.stdout,
+            detail: detail || `exit ${result.exit_code}`,
         };
     }
 
@@ -124,27 +187,54 @@ export class RunaCcCliChecker implements RunaChecker {
     }
 
     private static _parse(stdout: string): CheckDiagnostic[] | undefined {
-        let document: unknown = undefined;
+        const document = RunaCcCliChecker._json(stdout);
+        const list_values = document?.["diagnostics"];
+        if (
+            document === undefined
+            || document["format"] !== RunaCcCliChecker._DIAGNOSTICS_FORMAT
+            || !Array.isArray(list_values)
+        ) {
+            return undefined;
+        }
+        const default_file = typeof document["file"] === "string" ? document["file"] : undefined;
+        return list_values.map((value: unknown) => RunaCcCliChecker._diagnostic({ value, default_file }));
+    }
+
+    /** The skills of an outline report, or undefined when it is not one that lists them. */
+    private static _parse_skills(stdout: string): CookbookSkill[] | undefined {
+        const document = RunaCcCliChecker._json(stdout);
+        const list_values = document?.["skills"];
+        if (
+            document === undefined
+            || document["format"] !== RunaCcCliChecker._OUTLINE_FORMAT
+            || !Array.isArray(list_values)
+        ) {
+            return undefined;
+        }
+        const map_skills = new Map<string, CookbookSkill>();
+        for (const value of list_values) {
+            const map_skill = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+            const folder = map_skill["path"];
+            const name = map_skill["name"];
+            if (typeof folder === "string" && typeof name === "string" && !map_skills.has(folder)) {
+                map_skills.set(folder, { folder, name });
+            }
+        }
+        return [...map_skills.values()];
+    }
+
+    private static _json(stdout: string): Record<string, unknown> | undefined {
         try {
-            document = JSON.parse(stdout);
+            const document: unknown = JSON.parse(stdout);
+            return typeof document === "object" && document !== null && !Array.isArray(document)
+                ? document as Record<string, unknown>
+                : undefined;
         } catch (err: unknown) {
             if (err instanceof SyntaxError) {
                 return undefined;
             }
             throw err;
         }
-        if (
-            typeof document !== "object"
-            || document === null
-            || !("format" in document)
-            || document.format !== RunaCcCliChecker._DIAGNOSTICS_FORMAT
-            || !("diagnostics" in document)
-            || !Array.isArray(document.diagnostics)
-        ) {
-            return undefined;
-        }
-        const default_file = "file" in document && typeof document.file === "string" ? document.file : undefined;
-        return document.diagnostics.map((value: unknown) => RunaCcCliChecker._diagnostic({ value, default_file }));
     }
 
     private static _diagnostic(options: { value: unknown; default_file: string | undefined }): CheckDiagnostic {

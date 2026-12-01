@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { RunaChecker } from "./checker.js";
 import { ConflictError, ManifestError, NotFoundError } from "./errors.js";
 import type { Git } from "./git.js";
 import { type InstallKind, type LockEntry, LockFile, type LockedSkill } from "./lock.js";
@@ -40,6 +41,7 @@ interface FetchedCookbook {
     commit: string | undefined;
     manifest: CookbookManifest;
     list_skills: LockedSkill[];
+    skills_unread_reason: string | undefined;
 }
 
 /** Installs, updates and removes the cookbooks of one scope, keeping its lock file. */
@@ -52,24 +54,27 @@ export class Installer {
     private readonly _scope: Scope;
     private readonly _git: Git;
     private readonly _skills_runner: SkillsRunner;
+    private readonly _checker: RunaChecker;
     private readonly _parser: SourceParser;
     private readonly _on_progress: (message: string) => void;
     private readonly _lock: LockFile;
 
     /**
-     * @param options - the scope, the git client, the skills runner, the parser for dependency
-     *     sources and where progress lines go
+     * @param options - the scope, the git client, the skills runner, the checker that reads which
+     *     skills a cookbook references, the parser for dependency sources and where progress lines go
      */
     constructor(options: {
         scope: Scope;
         git: Git;
         skills_runner: SkillsRunner;
+        checker: RunaChecker;
         parser: SourceParser;
         on_progress: (message: string) => void;
     }) {
         this._scope = options.scope;
         this._git = options.git;
         this._skills_runner = options.skills_runner;
+        this._checker = options.checker;
         this._parser = options.parser;
         this._on_progress = options.on_progress;
         this._lock = LockFile.read(options.scope.lock_path);
@@ -259,6 +264,10 @@ export class Installer {
                 && fetched.commit !== undefined
                 && fetched.commit === existing.commit
                 && options.source.ref === existing.ref
+                && (
+                    fetched.skills_unread_reason !== undefined
+                    || Installer._same_skill_folders({ list_a: fetched.list_skills, list_b: existing.list_skills })
+                )
             );
             if (is_unchanged && existing !== undefined) {
                 this._on_progress(`${name} is up to date at ${Installer.short_commit(existing.commit)}`);
@@ -304,7 +313,7 @@ export class Installer {
                 scope: this._scope.kind,
                 is_direct: Installer._is_direct({ existing, dependency_of: options.dependency_of, is_update: options.is_update }),
                 list_required_by: [...set_required_by],
-                list_skills: fetched.list_skills,
+                list_skills: fetched.skills_unread_reason === undefined ? fetched.list_skills : existing?.list_skills ?? [],
                 installed_at: existing?.installed_at ?? now,
                 updated_at: now,
             };
@@ -328,12 +337,14 @@ export class Installer {
                 set_visiting: options.set_visiting,
                 list_outcomes: options.list_outcomes,
             });
-            await this._sync_skills({
-                entry,
-                previous: existing,
-                do_reinstall_unchanged: !options.is_update,
-                outcome,
-            });
+            if (fetched.skills_unread_reason === undefined) {
+                await this._sync_skills({
+                    entry,
+                    previous: existing,
+                    do_reinstall_unchanged: !options.is_update,
+                    outcome,
+                });
+            }
         } finally {
             fs.rmSync(temp_dir, { recursive: true, force: true });
         }
@@ -507,19 +518,33 @@ export class Installer {
         for (const warning of manifest.list_warnings) {
             this._on_progress(`warning: ${warning}`);
         }
+        const imported = await this._checker.skills(options.dir);
+        if (imported.status === "unavailable") {
+            this._on_progress(
+                `warning: ${manifest.name}'s skills were not installed: ${imported.reason}`
+                + `; run cookbooks update ${manifest.name} once runa-cc can read them`,
+            );
+            return {
+                dir: options.dir,
+                commit: options.commit,
+                manifest,
+                list_skills: [],
+                skills_unread_reason: imported.reason,
+            };
+        }
         const list_skills: LockedSkill[] = [];
-        for (const [skill_name, folder] of manifest.map_skills) {
-            const skill_dir = path.join(options.dir, folder);
+        for (const skill of imported.list_skills) {
+            const skill_dir = path.join(options.dir, skill.folder);
             if (!SkillFolder.is_skill(skill_dir)) {
                 throw new ManifestError(
-                    `skill ${skill_name} of ${manifest.name}: no ${SkillFolder.SKILL_FILE} in ${folder}`
+                    `skill ${skill.name} of ${manifest.name}: no ${SkillFolder.SKILL_FILE} in ${skill.folder}`
                     + " (is its submodule checked out?)",
                 );
             }
             list_skills.push({
-                name: skill_name,
+                name: skill.name,
                 installed_name: SkillFolder.installed_name(skill_dir),
-                folder,
+                folder: skill.folder,
                 commit: options.is_git ? await this._git.head_commit(skill_dir) : undefined,
                 tree: options.is_git ? await this._git.tree_of(skill_dir) : undefined,
             });
@@ -529,6 +554,7 @@ export class Installer {
             commit: options.commit,
             manifest,
             list_skills,
+            skills_unread_reason: undefined,
         };
     }
 
@@ -591,9 +617,9 @@ export class Installer {
         do_reinstall_unchanged: boolean;
         outcome: InstallOutcome;
     }): Promise<void> {
-        const map_previous = new Map((options.previous?.list_skills ?? []).map((skill) => [skill.name, skill]));
+        const map_previous = new Map((options.previous?.list_skills ?? []).map((skill) => [skill.folder, skill]));
         for (const skill of options.entry.list_skills) {
-            const previous_skill = map_previous.get(skill.name);
+            const previous_skill = map_previous.get(skill.folder);
             const is_same = (
                 previous_skill !== undefined
                 && skill.tree !== undefined
@@ -759,6 +785,12 @@ export class Installer {
             return options.existing?.is_direct ?? false;
         }
         return options.is_update ? (options.existing?.is_direct ?? true) : true;
+    }
+
+    private static _same_skill_folders(options: { list_a: LockedSkill[]; list_b: LockedSkill[] }): boolean {
+        const list_a = options.list_a.map((skill) => skill.folder).sort();
+        const list_b = options.list_b.map((skill) => skill.folder).sort();
+        return list_a.length === list_b.length && list_a.every((folder, index) => folder === list_b[index]);
     }
 
     private static _same_identity(options: { entry: LockEntry; source: Source }): boolean {

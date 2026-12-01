@@ -45,6 +45,8 @@ test("init scaffolds cookbook.toml, main.runa, skills/.gitkeep and README.md", a
     assert.match(main, /^task main\n/);
     assert.match(main, /\nstart main\n$/);
     assert.match(fs.readFileSync(path.join(dir, "README.md"), "utf8"), /^# my-book\n/);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, "cookbook.toml"), "utf8"), /\[skills\]/);
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, "README.md"), "utf8"), /\[skills\]/);
     const again = await fixture.run(["init", "My Book", "--json"]);
     assert.equal((again.json["error"] as Record<string, unknown>)["code"], "conflict");
     const named = await fixture.run(["init", "--name", "chosen"]);
@@ -52,27 +54,28 @@ test("init scaffolds cookbook.toml, main.runa, skills/.gitkeep and README.md", a
     assert.equal(Manifest.read(fixture.project).name, "chosen");
 });
 
-test("skill add pins the skill repository as a submodule and declares it; skill remove undoes it", async () => {
+test("skill add pins the skill repository as a submodule and reports its folder; skill remove drops an unreferenced one", async () => {
     const toolkit = fixture.make_repo({
         owner: "acme",
         name: "toolkit",
         map_files: {
-            "skills/probe/SKILL.md": skill_text("probe"),
+            "skills/probe/SKILL.md": skill_text("probe-skill"),
             "skills/trace/SKILL.md": skill_text("trace"),
         },
     });
     const v1 = fixture.tag_and_push({ work: toolkit.work, tag: "v1" });
-    fixture.commit_and_push({ work: toolkit.work, map_files: { "skills/probe/SKILL.md": `${skill_text("probe")}\nv2\n` } });
+    fixture.commit_and_push({ work: toolkit.work, map_files: { "skills/probe/SKILL.md": `${skill_text("probe-skill")}\nv2\n` } });
     const book = path.join(fixture.project, "book");
     await fixture.run(["init", book]);
     const outside = await fixture.run(["skill", "add", toolkit.url, "--dir", book, "--json"]);
     assert.equal((outside.json["error"] as Record<string, unknown>)["code"], "usage");
     fixture.git(book, "init", "--quiet");
+    const manifest_before = fs.readFileSync(path.join(book, "cookbook.toml"), "utf8");
 
     const added = await fixture.run(["skill", "add", "acme/toolkit@v1", "--path", "skills/probe", "--json"], { cwd: book });
     assert.equal(added.exit_code, 0, added.stderr);
     assert.deepEqual(added.json["skill"], {
-        name: "probe",
+        name: "probe-skill",
         folder: "skills/toolkit/skills/probe",
         submodule: "skills/toolkit",
         url: `file://${fixture.repos}/acme/toolkit.git`,
@@ -81,32 +84,49 @@ test("skill add pins the skill repository as a submodule and declares it; skill 
     });
     assert.equal(fixture.git(path.join(book, "skills/toolkit"), "rev-parse", "HEAD"), v1);
     assert.match(fs.readFileSync(path.join(book, ".gitmodules"), "utf8"), /path = skills\/toolkit/);
-    assert.equal(Manifest.read(book).map_skills.get("probe"), "skills/toolkit/skills/probe");
-    assert.match(fixture.git(book, "diff", "--cached", "--name-only"), /skills\/toolkit/);
+    assert.equal(fs.readFileSync(path.join(book, "cookbook.toml"), "utf8"), manifest_before);
+    assert.equal(fixture.git(book, "diff", "--cached", "--name-only"), ".gitmodules\nskills/toolkit");
 
-    const second = await fixture.run(["skill", "add", "acme/toolkit/skills/trace", "--name", "tracer", "--dir", book]);
+    const second = await fixture.run(["skill", "add", "acme/toolkit/skills/trace", "--dir", book]);
     assert.equal(second.exit_code, 0, second.stderr);
-    assert.equal(Manifest.read(book).map_skills.get("tracer"), "skills/toolkit/skills/trace");
-
-    const duplicate = await fixture.run(["skill", "add", "acme/toolkit", "--path", "skills/trace", "--name", "tracer", "--dir", book, "--json"]);
-    assert.equal((duplicate.json["error"] as Record<string, unknown>)["code"], "conflict");
-    assert.ok(fs.existsSync(path.join(book, "skills/toolkit")));
+    assert.match(second.stdout, /^Added skill trace in skills\/toolkit\/skills\/trace\n/);
+    assert.match(second.stdout, /A module brings the skill by referencing its folder, skills\/toolkit\/skills\/trace/);
 
     const no_skill = await fixture.run(["skill", "add", "acme/toolkit", "--path", "nowhere", "--dir", book, "--json"]);
     assert.equal((no_skill.json["error"] as Record<string, unknown>)["code"], "manifest");
-
-    const kept = await fixture.run(["skill", "rm", "probe", "--dir", book, "--json"]);
-    assert.deepEqual(kept.json["skill"], { name: "probe", folder: "skills/toolkit/skills/probe", removed_submodule: null });
     assert.ok(fs.existsSync(path.join(book, "skills/toolkit")));
 
-    const dropped = await fixture.run(["skill", "remove", "tracer", "--dir", book, "--json"]);
-    assert.equal((dropped.json["skill"] as Record<string, unknown>)["removed_submodule"], "skills/toolkit");
+    fixture.checker.reference("book", "skills/toolkit/skills/trace");
+    const referenced = await fixture.run(["skill", "rm", "toolkit", "--dir", book, "--json"]);
+    assert.equal((referenced.json["error"] as Record<string, unknown>)["code"], "conflict");
+    assert.match(String((referenced.json["error"] as Record<string, unknown>)["message"]), /still reference skills\/toolkit\/skills\/trace/);
+    assert.ok(fs.existsSync(path.join(book, "skills/toolkit")));
+
+    fixture.checker.reference("book");
+    const dropped = await fixture.run(["skill", "remove", "skills/toolkit/", "--dir", book, "--json"]);
+    assert.equal(dropped.exit_code, 0, dropped.stderr);
+    assert.deepEqual(dropped.json["skill"], { submodule: "skills/toolkit" });
+    assert.deepEqual(dropped.json["warnings"], []);
     assert.ok(!fs.existsSync(path.join(book, "skills/toolkit")));
     assert.ok(!fs.existsSync(path.join(book, ".git/modules/skills/toolkit")));
-    assert.equal(Manifest.read(book).map_skills.size, 0);
 
-    const missing = await fixture.run(["skill", "rm", "tracer", "--dir", book, "--json"]);
+    const missing = await fixture.run(["skill", "rm", "toolkit", "--dir", book, "--json"]);
     assert.equal((missing.json["error"] as Record<string, unknown>)["code"], "not_found");
+    const nested = await fixture.run(["skill", "rm", "skills/toolkit/skills", "--dir", book, "--json"]);
+    assert.equal((nested.json["error"] as Record<string, unknown>)["code"], "usage");
+});
+
+test("skill remove without runa-cc removes the submodule and warns it did not check the references", async () => {
+    const toolkit = fixture.make_repo({ name: "toolkit", map_files: { "SKILL.md": skill_text("toolkit") } });
+    const book = path.join(fixture.project, "book");
+    await fixture.run(["init", book]);
+    fixture.git(book, "init", "--quiet");
+    assert.equal((await fixture.run(["skill", "add", toolkit.url, "--dir", book])).exit_code, 0);
+    const checker = new RunaCcCliChecker({ PATH: path.join(fixture.root, "empty-bin") });
+    const removed = await fixture.run(["skill", "rm", "toolkit", "--dir", book], { checker });
+    assert.equal(removed.exit_code, 0, removed.stderr);
+    assert.match(removed.stdout, /Removed submodule skills\/toolkit\nwarning: did not check that no module references a skill in skills\/toolkit: runa-cc is not on PATH/);
+    assert.ok(!fs.existsSync(path.join(book, "skills/toolkit")));
 });
 
 test("check without runa-cc checks the manifest and reports the checker unavailable", async () => {
@@ -167,10 +187,9 @@ test("check reports runa-cc's diagnostics and the manifest's own problems", asyn
     assert.equal(passed.json["ok"], true);
 
     const book = path.join(fixture.project, "book");
-    fs.appendFileSync(path.join(book, "cookbook.toml"), "ghost = { path = \"skills/ghost\" }\n");
     fs.rmSync(path.join(book, "main.runa"));
     const broken = await fixture.run(["check", "book", "--json"], { checker: new RunaCcCliChecker({ PATH: clean }) });
     assert.equal(broken.exit_code, 1);
     assert.equal(broken.json["status"], "refused");
-    assert.deepEqual((broken.json["manifest_problems"] as Record<string, unknown>[]).map((problem) => problem["severity"]), ["error", "error"]);
+    assert.deepEqual((broken.json["manifest_problems"] as Record<string, unknown>[]).map((problem) => problem["severity"]), ["error"]);
 });

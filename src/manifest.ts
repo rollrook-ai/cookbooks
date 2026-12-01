@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parse_toml } from "smol-toml";
-import { ConflictError, ManifestError, NotFoundError } from "./errors.js";
+import { ManifestError } from "./errors.js";
 
 /** A dependency of a cookbook as cookbook.toml writes it. */
 export type DependencySpec =
@@ -20,8 +20,6 @@ export interface CookbookManifest {
     entry: string;
     /** `[dependencies]`, by name. */
     map_dependencies: Map<string, DependencySpec>;
-    /** `[skills]`: each skill's folder, a path from the cookbook root, by name. */
-    map_skills: Map<string, string>;
     /** Unknown keys and other things worth saying that do not refuse the manifest. */
     list_warnings: string[];
 }
@@ -34,13 +32,12 @@ export class Manifest {
     static readonly ENTRY_DEFAULT = "main.runa";
     private static readonly _PATTERN_NAME = /^[a-z][a-z0-9-]{0,63}$/;
     private static readonly _PATTERN_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-    private static readonly _PATTERN_BARE_KEY = /^[A-Za-z0-9_-]+$/;
     private static readonly _PATTERN_TABLE_HEADER = /^\s*\[/;
-    private static readonly _PATTERN_SKILLS_HEADER = /^\s*\[skills\]\s*(#.*)?$/;
     private static readonly _PATTERN_COOKBOOK_HEADER = /^\s*\[cookbook\]\s*(#.*)?$/;
     private static readonly _LIST_MULTILINE_DELIMITERS = ["\"\"\"", "'''"];
     private static readonly _SET_COOKBOOK_KEYS = new Set(["name", "version", "description", "entry"]);
-    private static readonly _SET_TOP_KEYS = new Set(["cookbook", "dependencies", "skills"]);
+    private static readonly _SET_TOP_KEYS = new Set(["cookbook", "dependencies"]);
+    private static readonly _KEY_SKILLS = "skills";
 
     /**
      * Whether a string is a valid cookbook name.
@@ -87,6 +84,12 @@ export class Manifest {
             }
             throw err;
         }
+        if (document[Manifest._KEY_SKILLS] !== undefined) {
+            throw new ManifestError(
+                `${options.origin}: [skills] is no longer read; reference each skill's folder from the modules`
+                + " that use it, and delete [skills]",
+            );
+        }
         const list_warnings: string[] = [];
         for (const key of Object.keys(document)) {
             if (!Manifest._SET_TOP_KEYS.has(key)) {
@@ -117,37 +120,8 @@ export class Manifest {
             description,
             entry,
             map_dependencies: Manifest._dependencies({ value: document["dependencies"], origin: options.origin }),
-            map_skills: Manifest._skills({ value: document["skills"], origin: options.origin }),
             list_warnings,
         };
-    }
-
-    /**
-     * Add a `[skills]` entry to a manifest's text, keeping everything else as written.
-     *
-     * @param options - the manifest text, the skill's name and its folder from the cookbook root
-     * @returns the new text
-     * @throws ConflictError when a skill of that name is already declared
-     */
-    static with_skill(options: { text: string; name: string; folder: string }): string {
-        const list_lines = options.text.split("\n");
-        const key = Manifest._key(options.name);
-        const line = `${key} = { path = ${JSON.stringify(options.folder)} }`;
-        const header_index = list_lines.findIndex((text_line) => Manifest._PATTERN_SKILLS_HEADER.test(text_line));
-        if (header_index < 0) {
-            const body = options.text.replace(/\n*$/, "");
-            return `${body}\n\n[skills]\n${line}\n`;
-        }
-        const end_index = Manifest._section_end({ list_lines, header_index });
-        if (Manifest._entry_index({ list_lines, header_index, end_index, name: options.name }) >= 0) {
-            throw new ConflictError(`skill ${options.name} is already in ${Manifest.MANIFEST_FILE}`);
-        }
-        let insert_index = end_index;
-        while (insert_index > header_index + 1 && (list_lines[insert_index - 1] ?? "").trim() === "") {
-            insert_index -= 1;
-        }
-        list_lines.splice(insert_index, 0, line);
-        return list_lines.join("\n");
     }
 
     /**
@@ -193,31 +167,6 @@ export class Manifest {
             list_lines.splice(entry_index, last_index - entry_index + 1, line);
         }
         return list_lines.join("\n");
-    }
-
-    /**
-     * Remove a `[skills]` entry from a manifest's text, keeping everything else as written.
-     *
-     * @param options - the manifest text and the skill's name
-     * @returns the new text
-     * @throws NotFoundError when no skill of that name is declared on a line of its own
-     */
-    static without_skill(options: { text: string; name: string }): string {
-        const list_lines = options.text.split("\n");
-        const header_index = list_lines.findIndex((text_line) => Manifest._PATTERN_SKILLS_HEADER.test(text_line));
-        const end_index = header_index < 0 ? -1 : Manifest._section_end({ list_lines, header_index });
-        const entry_index = header_index < 0
-            ? -1
-            : Manifest._entry_index({ list_lines, header_index, end_index, name: options.name });
-        if (entry_index < 0) {
-            throw new NotFoundError(`no skill ${options.name} in ${Manifest.MANIFEST_FILE}`);
-        }
-        list_lines.splice(entry_index, 1);
-        return list_lines.join("\n");
-    }
-
-    private static _key(name: string): string {
-        return Manifest._PATTERN_BARE_KEY.test(name) ? name : JSON.stringify(name);
     }
 
     private static _section_end(options: { list_lines: string[]; header_index: number }): number {
@@ -304,27 +253,5 @@ export class Manifest {
             }
         }
         return map_dependencies;
-    }
-
-    private static _skills(options: { value: unknown; origin: string }): Map<string, string> {
-        const map_skills = new Map<string, string>();
-        if (options.value === undefined) {
-            return map_skills;
-        }
-        const table = Manifest._table({ value: options.value, key: "skills", origin: options.origin });
-        for (const [skill_name, spec_value] of Object.entries(table)) {
-            const label = `skills.${skill_name}`;
-            const spec = Manifest._table({ value: spec_value, key: label, origin: options.origin });
-            const folder = Manifest._optional_string({ table: spec, key: "path", origin: options.origin });
-            if (folder === undefined) {
-                throw new ManifestError(`${options.origin}: ${label} needs a path`);
-            }
-            const normalized = path.posix.normalize(folder);
-            if (path.posix.isAbsolute(normalized) || normalized === ".." || normalized.startsWith("../")) {
-                throw new ManifestError(`${options.origin}: ${label} must be a folder inside the cookbook`);
-            }
-            map_skills.set(skill_name, normalized);
-        }
-        return map_skills;
     }
 }

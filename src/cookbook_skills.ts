@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ConflictError, ManifestError, UsageError } from "./errors.js";
+import type { RunaChecker } from "./checker.js";
+import { ConflictError, ManifestError, NotFoundError, UsageError } from "./errors.js";
 import type { Git } from "./git.js";
 import { Manifest } from "./manifest.js";
 import { SkillFolder } from "./skills_runner.js";
@@ -8,7 +9,7 @@ import { type Source, SourceParser } from "./source.js";
 
 /** A skill added to a cookbook. */
 export interface SkillAddOutcome {
-    /** Its key under `[skills]`. */
+    /** Its name: its SKILL.md `name`, else its folder's. */
     name: string;
     /** Its folder from the cookbook root. */
     folder: string;
@@ -22,44 +23,45 @@ export interface SkillAddOutcome {
     commit: string;
 }
 
-/** A skill removed from a cookbook. */
+/** A skill submodule removed from a cookbook. */
 export interface SkillRemoveOutcome {
-    /** Its key under `[skills]`. */
-    name: string;
-    /** Its folder from the cookbook root. */
-    folder: string;
-    /** The submodule removed with it, undefined when other skills still use it or it was not one. */
-    removed_submodule: string | undefined;
+    /** The submodule removed, from the cookbook root. */
+    submodule: string;
+    /** Why no check was made that no module still references a skill in it, undefined when one was. */
+    unchecked_reason: string | undefined;
 }
 
-/** Adds and removes the skills a cookbook brings: a git submodule under `skills/` and a `[skills]` entry. */
+/**
+ * Adds and removes the skills a cookbook brings, each a git submodule under `skills/`. A module
+ * references a skill by its folder; runa-cc lists the folders a cookbook's modules reference.
+ */
 export class CookbookSkills {
     /** The folder skill submodules live under. */
     static readonly SKILLS_DIR = "skills";
 
     private readonly _git: Git;
+    private readonly _checker: RunaChecker;
 
-    /** @param git - the git client */
-    constructor(git: Git) {
-        this._git = git;
+    /** @param options - the git client, and the checker that reads which skills a cookbook references */
+    constructor(options: { git: Git; checker: RunaChecker }) {
+        this._git = options.git;
+        this._checker = options.checker;
     }
 
     /**
-     * Add a skill's repository as a submodule pinned at a ref, and declare the skill.
+     * Add a skill's repository as a submodule pinned at a ref, for the cookbook's modules to reference.
      *
-     * @param options - the cookbook's root, the skill's repository, the folder inside it and the name
+     * @param options - the cookbook's root, the skill's repository and the folder inside it
      * @returns what was added
      * @throws UsageError when the cookbook is not in a git repository
      * @throws ManifestError when the folder holds no SKILL.md
-     * @throws ConflictError when a skill of that name is already declared
+     * @throws ConflictError when `skills/<repo>` exists and is not a submodule
      */
     async add(options: {
         cookbook_dir: string;
         source: Source;
         folder: string | undefined;
-        name: string | undefined;
     }): Promise<SkillAddOutcome> {
-        const manifest_file = path.join(options.cookbook_dir, Manifest.MANIFEST_FILE);
         Manifest.read(options.cookbook_dir);
         await this._require_git(options.cookbook_dir);
         const repository = SourceParser.repository_name(options.source.location);
@@ -88,12 +90,8 @@ export class CookbookSkills {
             if (!SkillFolder.is_skill(skill_dir)) {
                 throw new ManifestError(`no ${SkillFolder.SKILL_FILE} in ${folder}; pass --path <folder in the repository>`);
             }
-            const name = options.name ?? SkillFolder.installed_name(skill_dir);
-            const text = fs.readFileSync(manifest_file, "utf8");
-            fs.writeFileSync(manifest_file, Manifest.with_skill({ text, name, folder }));
-            await this._git.run({ cwd: options.cookbook_dir, list_args: ["add", Manifest.MANIFEST_FILE] });
             return {
-                name,
+                name: SkillFolder.installed_name(skill_dir),
                 folder,
                 submodule,
                 url: options.source.location,
@@ -109,42 +107,56 @@ export class CookbookSkills {
     }
 
     /**
-     * Remove a skill's `[skills]` entry, and its submodule when no other skill uses it.
+     * Remove a skill submodule, refused while runa-cc lists a skill folder inside it that a module
+     * references; when runa-cc cannot say, it is removed unchecked.
      *
-     * @param options - the cookbook's root and the skill's name
+     * @param options - the cookbook's root and the submodule, as `skills/<repo>` or `<repo>`
      * @returns what was removed
-     * @throws NotFoundError when no skill of that name is declared
+     * @throws UsageError when the cookbook is not in a git repository or the name is not one submodule
+     * @throws NotFoundError when `skills/<repo>` is not a submodule
+     * @throws ConflictError when a module still references a skill folder inside it
      */
-    async remove(options: { cookbook_dir: string; name: string }): Promise<SkillRemoveOutcome> {
-        const manifest_file = path.join(options.cookbook_dir, Manifest.MANIFEST_FILE);
-        const text = fs.readFileSync(manifest_file, "utf8");
-        const new_text = Manifest.without_skill({ text, name: options.name });
-        const manifest = Manifest.read(options.cookbook_dir);
-        const folder = manifest.map_skills.get(options.name) ?? "";
-        fs.writeFileSync(manifest_file, new_text);
-        const list_segments = folder.split("/");
-        const submodule = list_segments[0] === CookbookSkills.SKILLS_DIR && list_segments.length > 1
-            ? list_segments.slice(0, 2).join("/")
-            : undefined;
-        const remaining = Manifest.parse({ text: new_text, origin: manifest_file });
-        const is_shared = submodule !== undefined && [...remaining.map_skills.values()].some((other) => (
-            other === submodule || other.startsWith(`${submodule}/`)
-        ));
-        const is_submodule = submodule !== undefined && fs.existsSync(path.join(options.cookbook_dir, submodule, ".git"));
-        const is_git = await this._git.is_work_tree(options.cookbook_dir);
-        let removed_submodule: string | undefined = undefined;
-        if (submodule !== undefined && is_submodule && !is_shared && is_git) {
-            await this._drop_submodule({ cookbook_dir: options.cookbook_dir, submodule });
-            removed_submodule = submodule;
+    async remove(options: { cookbook_dir: string; submodule: string }): Promise<SkillRemoveOutcome> {
+        Manifest.read(options.cookbook_dir);
+        await this._require_git(options.cookbook_dir);
+        const submodule = CookbookSkills.submodule_path(options.submodule);
+        if (!fs.existsSync(path.join(options.cookbook_dir, submodule, ".git"))) {
+            throw new NotFoundError(`${submodule} is not a skill submodule of ${options.cookbook_dir}`);
         }
-        if (is_git) {
-            await this._git.run({ cwd: options.cookbook_dir, list_args: ["add", Manifest.MANIFEST_FILE] });
+        const result = await this._checker.skills(options.cookbook_dir);
+        if (result.status === "ok") {
+            const list_used = result.list_skills
+                .map((skill) => skill.folder)
+                .filter((folder) => folder === submodule || folder.startsWith(`${submodule}/`));
+            if (list_used.length > 0) {
+                throw new ConflictError(
+                    `the cookbook's modules still reference ${list_used.join(", ")}; remove those references first`,
+                );
+            }
         }
+        await this._drop_submodule({ cookbook_dir: options.cookbook_dir, submodule });
         return {
-            name: options.name,
-            folder,
-            removed_submodule,
+            submodule,
+            unchecked_reason: result.status === "unavailable" ? result.reason : undefined,
         };
+    }
+
+    /**
+     * The submodule a `skill remove` argument names.
+     *
+     * @param name - `skills/<repo>` or `<repo>`, with or without a leading `./` or a trailing `/`
+     * @returns `skills/<repo>`
+     * @throws UsageError when it names no single folder under `skills/`
+     */
+    static submodule_path(name: string): string {
+        const normalized = SourceParser.normalize_subpath(name);
+        const list_segments = normalized.split("/");
+        const repository = list_segments[0] === CookbookSkills.SKILLS_DIR ? list_segments.slice(1) : list_segments;
+        const first = repository[0];
+        if (repository.length !== 1 || first === undefined || first === "" || first === "." || first === "..") {
+            throw new UsageError(`${name} is not a skill submodule; name it as ${CookbookSkills.SKILLS_DIR}/<repo>`);
+        }
+        return path.posix.join(CookbookSkills.SKILLS_DIR, first);
     }
 
     private async _require_git(cookbook_dir: string): Promise<void> {

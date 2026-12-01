@@ -68,7 +68,6 @@ test("init from a repository keeps its files and pins its skill submodules at th
     const manifest = Manifest.read(dir);
     assert.equal(manifest.name, "mine");
     assert.equal(manifest.description, "");
-    assert.equal(manifest.map_skills.get("probe"), "skills/toolkit/skills/probe");
     assert.ok(fs.existsSync(path.join(dir, "skills/toolkit/skills/probe/SKILL.md")));
     assert.ok(!fs.existsSync(path.join(dir, "later.md")));
     assert.equal(fixture.git(dir, "rev-parse", "HEAD:skills/toolkit"), skill_commit);

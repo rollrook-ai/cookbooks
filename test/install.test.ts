@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { RunaCcCliChecker } from "../src/checker.js";
 import { Fixture, MAIN_RUNA, manifest_text, skill_text } from "./fixture.js";
 
 let fixture: Fixture;
@@ -16,8 +17,9 @@ afterEach(() => {
 
 test("add from a local path installs into .cookbooks, records the lock and installs its skills", async () => {
     const source = path.join(fixture.work, "local-book");
+    fixture.checker.reference("local-book", "skills/notes");
     fixture.write_files(source, {
-        "cookbook.toml": manifest_text({ name: "local-book", skills: ["notes = { path = \"skills/notes\" }"] }),
+        "cookbook.toml": manifest_text({ name: "local-book" }),
         "main.runa": MAIN_RUNA,
         "skills/notes/SKILL.md": skill_text("note-taker"),
     });
@@ -42,7 +44,7 @@ test("add from a local path installs into .cookbooks, records the lock and insta
     assert.equal(entry["commit"], null);
     assert.equal(entry["path"], installed);
     assert.equal(entry["direct"], true);
-    assert.deepEqual(entry["skills"], [{ name: "notes", installed_name: "note-taker", folder: "skills/notes", commit: null, tree: null }]);
+    assert.deepEqual(entry["skills"], [{ name: "note-taker", installed_name: "note-taker", folder: "skills/notes", commit: null, tree: null }]);
     const cookbook = result.json["cookbook"] as Record<string, unknown>;
     assert.equal(result.json["ok"], true);
     assert.equal(result.json["command"], "add");
@@ -97,10 +99,11 @@ test("add owner/repo/subpath installs the cookbook in that folder", async () => 
 });
 
 test("add installs git and path dependencies beside the cookbook, recursively", async () => {
+    fixture.checker.reference("base", "skills/shared");
     const base = fixture.make_repo({
         name: "base",
         map_files: {
-            "cookbook.toml": manifest_text({ name: "base", skills: ["shared = { path = \"skills/shared\" }"] }),
+            "cookbook.toml": manifest_text({ name: "base" }),
             "main.runa": MAIN_RUNA,
             "skills/shared/SKILL.md": skill_text("shared"),
         },
@@ -165,8 +168,9 @@ test("a dependency named unlike its cookbook is refused", async () => {
 
 test("add -g installs into ~/.cookbooks with a global lock and global skills", async () => {
     const source = path.join(fixture.work, "global-book");
+    fixture.checker.reference("global-book", "skills/g");
     fixture.write_files(source, {
-        "cookbook.toml": manifest_text({ name: "global-book", skills: ["g = { path = \"skills/g\" }"] }),
+        "cookbook.toml": manifest_text({ name: "global-book" }),
         "main.runa": MAIN_RUNA,
         "skills/g/SKILL.md": skill_text("g"),
     });
@@ -208,17 +212,18 @@ test("list shows both scopes, and --json gives every lock field", async () => {
 
 test("remove deletes the cookbook, the dependencies only it needed and the skills only they brought", async () => {
     const shared_source = path.join(fixture.work, "shared");
+    fixture.checker.reference("shared", "skills/common");
     fixture.write_files(shared_source, {
-        "cookbook.toml": manifest_text({ name: "shared", skills: ["common = { path = \"skills/common\" }"] }),
+        "cookbook.toml": manifest_text({ name: "shared" }),
         "main.runa": MAIN_RUNA,
         "skills/common/SKILL.md": skill_text("common"),
     });
     for (const name of ["first", "second"]) {
+        fixture.checker.reference(name, "skills/own", "skills/common");
         fixture.write_files(path.join(fixture.work, name), {
             "cookbook.toml": manifest_text({
                 name,
                 dependencies: ["shared = { path = \"../shared\" }"],
-                skills: [`own = { path = "skills/own" }`, "common = { path = \"skills/common\" }"],
             }),
             "main.runa": MAIN_RUNA,
             "skills/own/SKILL.md": skill_text(`${name}-own`),
@@ -312,8 +317,9 @@ test("update name@ref moves to another ref and records it", async () => {
 
 test("info shows one cookbook", async () => {
     const source = path.join(fixture.work, "described");
+    fixture.checker.reference("described", "skills/s");
     fixture.write_files(source, {
-        "cookbook.toml": manifest_text({ name: "described", skills: ["s = { path = \"skills/s\" }"] }),
+        "cookbook.toml": manifest_text({ name: "described" }),
         "main.runa": MAIN_RUNA,
         "skills/s/SKILL.md": skill_text("s"),
     });
@@ -336,4 +342,88 @@ test("errors under --json are a JSON object with a code", async () => {
     assert.match(unknown.stderr, /unknown command: frobnicate/);
     const help = await fixture.run(["--help"]);
     assert.match(help.stdout, /^Usage: cookbooks <command> \[options\]/);
+});
+
+/** A directory holding one executable runa-cc script with the given body. */
+function fake_runa_cc(body: string): string {
+    const dir = path.join(fixture.root, "fake-bin");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "runa-cc");
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
+    fs.chmodSync(file, 0o755);
+    return dir;
+}
+
+test("add installs the skill folders runa-cc's outline lists for the cookbook", async () => {
+    const source = path.join(fixture.work, "outlined");
+    fixture.write_files(source, {
+        "cookbook.toml": manifest_text({ name: "outlined" }),
+        "main.runa": MAIN_RUNA,
+        "skills/design/SKILL.md": skill_text("frontend-design"),
+        "skills/unused/SKILL.md": skill_text("unused"),
+    });
+    const outline = JSON.stringify({
+        format: "runa-cc-outline",
+        version: 2,
+        ok: true,
+        diagnostics: [],
+        files: {},
+        skills: [{ path: "skills/design", name: "frontend-design" }, { path: "skills/design", name: "frontend-design" }],
+    });
+    const bin = fake_runa_cc(`[ "$1" = outline ] || exit 2\necho '${outline}'`);
+    const result = await fixture.run(["add", source, "--json"], { checker: new RunaCcCliChecker({ PATH: bin }) });
+    assert.equal(result.exit_code, 0, result.stderr);
+    const installed = path.join(fixture.project, ".cookbooks", "outlined");
+    assert.deepEqual(fixture.skills_runner.list_added_folders, [path.join(installed, "skills/design")]);
+    assert.deepEqual(fixture.read_lock(fixture.project_lock).cookbooks["outlined"]?.["skills"], [
+        { name: "frontend-design", installed_name: "frontend-design", folder: "skills/design", commit: null, tree: null },
+    ]);
+});
+
+test("a skill folder runa-cc lists without a SKILL.md refuses the install", async () => {
+    const source = path.join(fixture.work, "hollow");
+    fixture.write_files(source, { "cookbook.toml": manifest_text({ name: "hollow" }), "main.runa": MAIN_RUNA });
+    fixture.checker.reference("hollow", "skills/toolkit/skills/probe");
+    const result = await fixture.run(["add", source, "--json"]);
+    assert.equal(result.exit_code, 1);
+    assert.match(
+        String((result.json["error"] as Record<string, unknown>)["message"]),
+        /no SKILL\.md in skills\/toolkit\/skills\/probe \(is its submodule checked out\?\)/,
+    );
+});
+
+test("without runa-cc a cookbook installs with no skills and a warning; update installs them once it is there", async () => {
+    const source = path.join(fixture.work, "blind");
+    fixture.write_files(source, {
+        "cookbook.toml": manifest_text({ name: "blind" }),
+        "main.runa": MAIN_RUNA,
+        "skills/s/SKILL.md": skill_text("blind-s"),
+    });
+    fixture.checker.reference("blind", "skills/s");
+    const missing = new RunaCcCliChecker({ PATH: path.join(fixture.root, "empty-bin") });
+    const result = await fixture.run(["add", source, "--json"], { checker: missing });
+    assert.equal(result.exit_code, 0, result.stderr);
+    assert.match(result.stderr, /warning: blind's skills were not installed: runa-cc is not on PATH; run cookbooks update blind once runa-cc can read them/);
+    assert.deepEqual(fixture.skills_runner.list_calls, []);
+    assert.deepEqual(fixture.read_lock(fixture.project_lock).cookbooks["blind"]?.["skills"], []);
+
+    const old = fake_runa_cc("echo '{\"format\":\"runa-cc-outline\",\"version\":1}'");
+    const human = await fixture.run(["update", "blind"], { checker: new RunaCcCliChecker({ PATH: old }) });
+    assert.match(human.stdout, /warning: blind's skills were not installed: this runa-cc does not list a cookbook's skills/);
+    assert.deepEqual(fixture.skills_runner.list_calls, []);
+
+    const updated = await fixture.run(["update", "blind", "--json"]);
+    assert.equal(updated.exit_code, 0, updated.stderr);
+    assert.deepEqual((updated.json["updates"] as Record<string, unknown>[])[0]?.["skills_installed"], ["blind-s"]);
+});
+
+test("a cookbook whose manifest still has [skills] is refused", async () => {
+    const source = path.join(fixture.work, "dated");
+    fixture.write_files(source, {
+        "cookbook.toml": `${manifest_text({ name: "dated" })}\n[skills]\ns = { path = "skills/s" }\n`,
+        "main.runa": MAIN_RUNA,
+    });
+    const result = await fixture.run(["add", source, "--json"]);
+    assert.equal((result.json["error"] as Record<string, unknown>)["code"], "manifest");
+    assert.match(String((result.json["error"] as Record<string, unknown>)["message"]), /\[skills\] is no longer read/);
 });

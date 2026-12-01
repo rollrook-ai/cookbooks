@@ -13,7 +13,7 @@ export type InstallKind = "repository" | "copy" | "link" | "authored";
 
 /** A skill a cookbook installed, as the lock records it. */
 export interface LockedSkill {
-    /** The skill's key under `[skills]`. */
+    /** The skill's name as runa-cc gives it: its SKILL.md `name`, else its folder's. */
     name: string;
     /** The name `npx skills` installed it under, from its SKILL.md. */
     installed_name: string;

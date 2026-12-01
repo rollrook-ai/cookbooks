@@ -88,7 +88,7 @@ export class Scaffold {
             `# ${options.name}`,
             "",
             ...(options.description === "" ? [] : [options.description, ""]),
-            "A Runa cookbook. Its program starts at `main.runa`; the skills it brings are listed under `[skills]` in `cookbook.toml`.",
+            "A Runa cookbook. Its program starts at `main.runa`; the skills it brings are the folders under `skills/` its modules reference.",
             "",
             "## Usage",
             "",
@@ -108,8 +108,6 @@ export class Scaffold {
             `entry = ${JSON.stringify(Manifest.ENTRY_DEFAULT)}`,
             "",
             "[dependencies]",
-            "",
-            "[skills]",
             "",
         ].join("\n");
     }
