@@ -93,9 +93,9 @@ export class Scaffold {
             "",
             "## Usage",
             "",
-            "    npx cookbooks add <owner>/<repo>",
+            "    npx @rollrook-ai/cookbooks add <owner>/<repo>",
             "",
-            "To work on it, add a skill with `npx cookbooks skill add <owner>/<repo>` and check it with `npx cookbooks check`.",
+            "To work on it, add a skill with `npx @rollrook-ai/cookbooks skill add <owner>/<repo>` and check it with `npx @rollrook-ai/cookbooks check`.",
             "",
         ].join("\n");
     }

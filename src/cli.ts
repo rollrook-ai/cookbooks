@@ -71,6 +71,8 @@ interface CommandResult {
 
 /** The `cookbooks` command line. */
 export class Cli {
+    /** The package this command line is published as. */
+    static readonly PACKAGE_NAME = "@rollrook-ai/cookbooks";
     /** Where package.json lies from this file, in both dist/ and build/src/. */
     static readonly LIST_PACKAGE_PATHS = ["../package.json", "../../package.json"];
     /** This package's version, as its package.json gives it, so a release never reports another. */
@@ -880,7 +882,7 @@ export class Cli {
                 continue;
             }
             const parsed: unknown = JSON.parse(fs.readFileSync(candidate, "utf8"));
-            if (typeof parsed === "object" && parsed !== null && "name" in parsed && "version" in parsed && parsed.name === "cookbooks" && typeof parsed.version === "string") {
+            if (typeof parsed === "object" && parsed !== null && "name" in parsed && "version" in parsed && parsed.name === Cli.PACKAGE_NAME && typeof parsed.version === "string") {
                 return parsed.version;
             }
         }
